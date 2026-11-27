@@ -147,8 +147,11 @@ static int quic_v6_flow_route(struct sock *sk, union quic_addr *da,
 	if (quic_v6_is_any_addr(sa)) {
 		sa->v6.sin6_family = AF_INET6;
 		sa->v6.sin6_addr = fl6->saddr;
-		if ((ipv6_addr_type(&fl6->saddr) & IPV6_ADDR_LINKLOCAL))
-			sa->v6.sin6_scope_id = dst->dev->ifindex;
+		if ((ipv6_addr_type(&fl6->saddr) & IPV6_ADDR_LINKLOCAL)) {
+			rcu_read_lock();
+			sa->v6.sin6_scope_id = READ_ONCE(dst->dev)->ifindex;
+			rcu_read_unlock();
+		}
 	}
 	ip6_dst_store(sk, dst, false, false);
 	return 0;
@@ -464,8 +467,11 @@ static void quic_v6_get_pref_addr(struct sock *sk, union quic_addr *addr,
 	}
 	if (type & IPV6_ADDR_LINKLOCAL) {
 		dst = __sk_dst_get(sk);
-		if (dst)
-			addr->v6.sin6_scope_id = dst->dev->ifindex;
+		if (dst) {
+			rcu_read_lock();
+			addr->v6.sin6_scope_id = READ_ONCE(dst->dev)->ifindex;
+			rcu_read_unlock();
+		}
 	}
 out:
 	*plen -= (p - *pp);
