@@ -999,6 +999,30 @@ quic_frame_streams_blocked_bidi_create(struct sock *sk, void *data, u8 type,
 	return frame;
 }
 
+/* Small payloads are copied: only the payload is charged to the socket, not
+ * the skb truesize that a reference would pin.
+ */
+#define QUIC_FRAME_RX_COPY_MAX	1024
+
+static struct quic_frame *quic_frame_rx_alloc(struct quic_frame *frame, u8 *p,
+					      u16 len, gfp_t gfp)
+{
+	struct quic_frame *nframe;
+
+	if (len <= QUIC_FRAME_RX_COPY_MAX &&
+	    (u32)len * 4 < frame->skb->truesize) {
+		nframe = quic_frame_alloc(len, NULL, gfp);
+		if (nframe)
+			memcpy(nframe->data, p, len);
+		return nframe;
+	}
+
+	nframe = quic_frame_alloc(len, p, gfp);
+	if (nframe)
+		nframe->skb = skb_get(frame->skb);
+	return nframe;
+}
+
 static int quic_frame_crypto_process(struct sock *sk, struct quic_frame *frame,
 				     u8 type, gfp_t gfp)
 {
@@ -1026,13 +1050,10 @@ static int quic_frame_crypto_process(struct sock *sk, struct quic_frame *frame,
 		return -EINVAL;
 	}
 
-	/* Allocate a new frame for the crypto payload. Avoid copying: reuse
-	 * the existing buffer by pointing to 'p' and holding the skb.
-	 */
-	nframe = quic_frame_alloc(length, p, gfp);
+	/* Allocate a new frame for the crypto payload. */
+	nframe = quic_frame_rx_alloc(frame, p, length, gfp);
 	if (!nframe)
 		return -ENOMEM;
-	nframe->skb = skb_get(frame->skb);
 
 	nframe->offset = offset;
 	nframe->level = frame->level;
@@ -1127,10 +1148,9 @@ static int quic_frame_stream_process(struct sock *sk, struct quic_frame *frame,
 	}
 
 	/* Follows the same processing logic as quic_frame_crypto_process(). */
-	nframe = quic_frame_alloc(payload_len, p, gfp);
+	nframe = quic_frame_rx_alloc(frame, p, payload_len, gfp);
 	if (!nframe)
 		return -ENOMEM;
-	nframe->skb = skb_get(frame->skb);
 
 	nframe->offset = offset;
 	nframe->stream = stream;
@@ -2334,10 +2354,9 @@ static int quic_frame_datagram_process(struct sock *sk,
 		goto out;
 
 	/* Follows the same processing logic as quic_frame_crypto_process(). */
-	nframe = quic_frame_alloc(payload_len, p, gfp);
+	nframe = quic_frame_rx_alloc(frame, p, payload_len, gfp);
 	if (!nframe)
 		return -ENOMEM;
-	nframe->skb = skb_get(frame->skb);
 	nframe->level = frame->level;
 	nframe->bytes = nframe->len;
 
