@@ -667,7 +667,8 @@ int quic_crypto_decrypt(struct quic_crypto *crypto, struct sk_buff *skb)
 	/* Payload was decrypted asynchronously.  Proceed with parsing packet number and key
 	 * phase.
 	 */
-	if (cb->resume || skb->decrypted) {
+	/* TX offload sets skb->decrypted too; it may loop back locally. */
+	if (cb->resume || (crypto->recv_offload && skb->decrypted)) {
 		quic_crypto_get_header(skb);
 		goto out;
 	}
