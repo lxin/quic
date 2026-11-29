@@ -230,11 +230,10 @@ int quic_packet_select_version(struct sock *sk, u32 *versions, u8 count)
 			 */
 			if (count < 2)
 				return err;
-			/* If the client would have selected a different
-			 * version, the client MUST close the connection with a
-			 * version negotiation error.
+			/* The set includes the Negotiated Version, which is
+			 * 'chosen' (checked above).
 			 */
-			if (best != chosen)
+			if (best > chosen)
 				return err;
 		}
 		/* Client prefers chosen version over preferred. */
