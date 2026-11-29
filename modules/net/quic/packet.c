@@ -1408,6 +1408,15 @@ static int quic_packet_version_process(struct sock *sk, struct sk_buff *skb)
 		quic_outq_update_loss_timer(sk);
 		quic_outq_transmit(sk, GFP_KERNEL);
 		paths->version = 1;
+	} else {
+		/* rfc9368#section-2.1: no supported version, abort. */
+		struct quic_connection_close c = {
+			.errcode = QUIC_TRANSPORT_ERROR_VERSION_NEGOTIATION,
+		};
+
+		quic_inq_event_recv(sk, QUIC_EVENT_CONNECTION_CLOSE, &c,
+				    sizeof(c), GFP_KERNEL);
+		quic_set_state(sk, QUIC_SS_CLOSED);
 	}
 
 	consume_skb(skb);
