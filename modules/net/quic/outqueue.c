@@ -26,10 +26,16 @@ static bool quic_outq_limit_check(struct sock *sk, struct quic_frame *frame)
 	if (outq->single && outq->count)
 		return true;
 
+	len = packet->len + frame->len + frame->padding;
+	/* Such packets are padded to 1200 bytes later. */
+	if ((frame->level == QUIC_CRYPTO_INITIAL &&
+	     quic_frame_ack_eliciting(frame->type)) ||
+	    quic_frame_path_validating(frame->type))
+		len = max_t(u32, len, QUIC_MIN_UDP_PAYLOAD);
+
 	/* Enforce congestion control for ack-eliciting frames except PING. */
 	if (!outq->single && quic_frame_ack_eliciting(frame->type) &&
 	    !quic_frame_ping(frame->type)) {
-		len = packet->len + frame->len;
 		if (outq->inflight + len > outq->window)
 			return true;
 	}
@@ -38,7 +44,6 @@ static bool quic_outq_limit_check(struct sock *sk, struct quic_frame *frame)
 	 * path validation.
 	 */
 	if (quic_is_serv(sk) && !paths->validated) {
-		len = packet->len + frame->len + frame->padding;
 		if (paths->ampl_sndlen + len > paths->ampl_rcvlen * 3) {
 			paths->blocked = 1;
 			return true;
