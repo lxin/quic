@@ -39,7 +39,7 @@ static u32 quic_v6_encap_len(struct sock *sk)
 	rcu_read_lock();
 	opt = rcu_dereference(inet6_sk(sk)->opt);
 	if (opt)
-		len = opt->opt_flen + opt->opt_nflen;
+		len += opt->opt_flen + opt->opt_nflen;
 
 	rcu_read_unlock();
 	return len;
