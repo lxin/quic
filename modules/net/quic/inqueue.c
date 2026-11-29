@@ -191,6 +191,8 @@ out:
 }
 
 #define QUIC_RCVBUF_OOO_LIMIT(sk)	((sk)->sk_rcvbuf / 4 * 3)
+/* Max distance of buffered CRYPTO data from the in-order point, per level. */
+#define QUIC_INQ_CRYPTO_OOO_MAX		(256 * 1024)
 
 /* Process an incoming QUIC stream frame.
  *
@@ -523,6 +525,13 @@ int quic_inq_handshake_recv(struct sock *sk, struct quic_frame *frame,
 
 	head = &inq->handshake_list;
 	if (offset > crypto_offset) {
+		/* offset < 2^62 and bytes < 2^16: no overflow. */
+		if (offset + frame->bytes - crypto_offset >
+		    QUIC_INQ_CRYPTO_OOO_MAX) {
+			frame->errcode =
+				QUIC_TRANSPORT_ERROR_CRYPTO_BUF_EXCEEDED;
+			return -ENOBUFS;
+		}
 		list_for_each_entry(pos, head, list) {
 			if (pos->level < level)
 				continue;
