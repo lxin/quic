@@ -116,6 +116,8 @@ static int quic_client_x509_handshake(int sockfd, const char *alpns, const char 
 			goto err_session;
 	}
 
+	gnutls_session_set_verify_cert(session, host, 0);
+
 	gnutls_transport_set_int(session, sockfd);
 
 	ret = quic_handshake(session);
