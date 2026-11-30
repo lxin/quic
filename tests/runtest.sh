@@ -62,6 +62,9 @@ start_tests()
 	elif [ -d /usr/local/share/ca-certificates/ ]; then
 		install keys/ca-cert.pem /usr/local/share/ca-certificates/ca-cert.crt
 		update-ca-certificates
+	elif [ -d /etc/ca-certificates/trust-source/anchors/ ]; then
+		install keys/ca-cert.pem /etc/ca-certificates/trust-source/anchors/ca-cert.pem
+		update-ca-trust
 	fi
 }
 
