@@ -103,7 +103,8 @@ static int quic_inet_listen(struct socket *sock, int backlog)
 	if (err)
 		goto free;
 	quic_conn_id_generate(&conn_id);
-	err = quic_conn_id_add(source, &conn_id, 0, sk, gfp);
+	/* Not hashed: quic_packet_refuse_close_create_and_xmit() rewrites it. */
+	err = quic_conn_id_add(source, &conn_id, 0, NULL, gfp);
 	if (err)
 		goto free;
 	/* Install initial keys to generate Retry/Stateless Reset tokens. */
