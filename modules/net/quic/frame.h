@@ -192,6 +192,23 @@ static inline int quic_frame_size(struct quic_frame *frame)
 	return frame->bytes + sizeof(*frame);
 }
 
+/* Drop an already-received prefix from an RX frame: advance into shared skb
+ * data, or shift a copied kmalloc() buffer so data stays at the base for
+ * kfree(). Caller must guarantee overlap <= frame->len.
+ */
+static inline void quic_frame_rx_trim(struct quic_frame *frame, u16 overlap)
+{
+	if (frame->skb)
+		frame->data += overlap;
+	else
+		memmove(frame->data, frame->data + overlap,
+			frame->len - overlap);
+
+	frame->len -= overlap;
+	frame->bytes -= overlap;
+	frame->offset += overlap;
+}
+
 int quic_frame_build_transport_params_ext(struct sock *sk,
 					  struct quic_transport_param *params,
 					  u8 *data, u32 *len);
