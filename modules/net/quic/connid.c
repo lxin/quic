@@ -113,7 +113,8 @@ static void quic_conn_id_del(struct quic_common_conn_id *common)
 }
 
 /* Add a connection ID with sequence number and associated private data to the
- * connection ID set.
+ * connection ID set.  A source connection ID added with NULL data is not
+ * inserted into the hashtable.
  */
 int quic_conn_id_add(struct quic_conn_id_set *id_set,
 		     struct quic_conn_id *conn_id, u32 number, void *data,
@@ -154,42 +155,43 @@ int quic_conn_id_add(struct quic_conn_id_set *id_set,
 		return -ENOMEM;
 	common->id = *conn_id;
 	common->number = number;
+	if (!data)
+		goto out;
 	if (!id_set->source) {
 		/* For destination connection IDs, copy the stateless reset
-		 * token if available.
+		 * token.
 		 */
-		if (data) {
-			d_conn_id = (struct quic_dest_conn_id *)common;
-			memcpy(d_conn_id->token, data, QUIC_CONN_ID_TOKEN_LEN);
-		}
-	} else {
-		/* For source connection IDs, mark as hashed and insert into
-		 * the global source connection ID hashtable.
-		 */
-		common->hashed = true;
-		s_conn_id = (struct quic_source_conn_id *)common;
-		s_conn_id->sk = data;
-		net = sock_net(s_conn_id->sk);
-
-		head = quic_source_conn_id_head(net, common->id.data,
-						common->id.len);
-		spin_lock_bh(&head->lock);
-
-		/* Check for collision before inserting */
-		hlist_nulls_for_each_entry(pos, node, &head->head, node) {
-			if (net != sock_net(pos->sk))
-				continue;
-			if (quic_conn_id_cmp(&pos->common.id, &common->id))
-				continue;
-			spin_unlock_bh(&head->lock);
-			kfree(common);
-			WARN_ON_ONCE(1);
-			return -EEXIST;
-		}
-
-		hlist_nulls_add_head_rcu(&s_conn_id->node, &head->head);
-		spin_unlock_bh(&head->lock);
+		d_conn_id = (struct quic_dest_conn_id *)common;
+		memcpy(d_conn_id->token, data, QUIC_CONN_ID_TOKEN_LEN);
+		goto out;
 	}
+
+	/* For source connection IDs, mark as hashed and insert into the global
+	 * source connection ID hashtable.
+	 */
+	common->hashed = true;
+	s_conn_id = (struct quic_source_conn_id *)common;
+	s_conn_id->sk = data;
+	net = sock_net(s_conn_id->sk);
+
+	head = quic_source_conn_id_head(net, common->id.data, common->id.len);
+	spin_lock_bh(&head->lock);
+
+	/* Check for collision before inserting */
+	hlist_nulls_for_each_entry(pos, node, &head->head, node) {
+		if (net != sock_net(pos->sk))
+			continue;
+		if (quic_conn_id_cmp(&pos->common.id, &common->id))
+			continue;
+		spin_unlock_bh(&head->lock);
+		kfree(common);
+		WARN_ON_ONCE(1);
+		return -EEXIST;
+	}
+
+	hlist_nulls_add_head_rcu(&s_conn_id->node, &head->head);
+	spin_unlock_bh(&head->lock);
+out:
 	list_add_tail(&common->list, list);
 
 	if (number == quic_conn_id_last_number(id_set) + 1) {
