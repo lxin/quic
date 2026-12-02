@@ -2507,8 +2507,9 @@ done:
 		if (!paths->pref_addr)
 			goto out;
 		/* The peer offered a preferred address (stored in path 1).
-		 * Reset the flag to avoid reprocessing, and Perform routing on
-		 * new path and set the local address for new path.
+		 * Route the new path and set its local address, leaving
+		 * pref_addr set for handshake-done probing; the failure paths
+		 * below clear it to ignore the preferred address.
 		 */
 		if (quic_packet_config(sk, QUIC_CRYPTO_APP, 1)) {
 			paths->pref_addr = 0; /* Ignore preferred address. */
