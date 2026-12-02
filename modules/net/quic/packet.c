@@ -223,13 +223,6 @@ int quic_packet_select_version(struct sock *sk, u32 *versions, u8 count)
 		if (!quic_packet_version_compatible(original, chosen))
 			return err;
 		if (quic_paths(sk)->version) {
-			/* If the client reacted to a Version Negotiation
-			 * packet and the server's Available Versions field is
-			 * empty, the client MUST close the connection with a
-			 * version negotiation error.
-			 */
-			if (count < 2)
-				return err;
 			/* The set includes the Negotiated Version, which is
 			 * 'chosen' (checked above).
 			 */
