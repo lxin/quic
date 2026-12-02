@@ -434,7 +434,8 @@ static void quic_v4_get_pref_addr(struct sock *sk, union quic_addr *addr,
 	p += QUIC_PORT_LEN;
 
 	if (!addr->v4.sin_port || quic_v4_is_any_addr(addr) ||
-	    ipv4_is_multicast(addr->v4.sin_addr.s_addr))
+	    ipv4_is_multicast(addr->v4.sin_addr.s_addr) ||
+	    ipv4_is_lbcast(addr->v4.sin_addr.s_addr))
 		memset(addr, 0, sizeof(*addr));
 	*plen -= (p - *pp);
 	*pp = p;
