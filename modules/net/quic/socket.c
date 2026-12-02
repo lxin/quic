@@ -2135,7 +2135,8 @@ static int quic_param_check_and_copy(struct quic_transport_param *p,
 		param->ack_delay_exponent = p->ack_delay_exponent;
 	}
 	if (p->max_ack_delay) {
-		if (p->max_ack_delay >= QUIC_MAX_ACK_DELAY)
+		/* Reject values that round up to 2^14 ms when advertised. */
+		if (p->max_ack_delay > QUIC_MAX_ACK_DELAY - USEC_PER_MSEC)
 			return -EINVAL;
 		param->max_ack_delay = p->max_ack_delay;
 	}
