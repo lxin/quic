@@ -173,6 +173,9 @@ void quic_path_init(struct quic_path_group *paths);
 
 bool quic_path_detect_alt(struct quic_path_group *paths, union quic_addr *sa,
 			  union quic_addr *da, struct sock *sk);
+void quic_path_share_usock(struct quic_path_group *npaths,
+			   struct quic_path_group *paths);
+
 int quic_path_bind(struct sock *sk, struct quic_path_group *paths, u8 path);
 void quic_path_unbind(struct sock *sk, struct quic_path_group *paths, u8 path);
 void quic_path_swap(struct quic_path_group *paths);
