@@ -959,8 +959,7 @@ static int quic_wait_for_stream(struct sock *sk, s64 stream_id, u32 flags)
 	int err = 0;
 
 	for (;;) {
-		prepare_to_wait_exclusive(sk_sleep(sk), &wait,
-					  TASK_INTERRUPTIBLE);
+		prepare_to_wait(sk_sleep(sk), &wait, TASK_INTERRUPTIBLE);
 		if (quic_is_closed(sk)) {
 			err = -EPIPE;
 			pr_debug("%s: sk closed\n", __func__);
@@ -1056,8 +1055,7 @@ static int quic_wait_for_send(struct sock *sk, u32 flags, int len)
 	int err = 0;
 
 	for (;;) {
-		prepare_to_wait_exclusive(sk_sleep(sk), &wait,
-					  TASK_INTERRUPTIBLE);
+		prepare_to_wait(sk_sleep(sk), &wait, TASK_INTERRUPTIBLE);
 		if (quic_is_closed(sk)) {
 			err = -EPIPE;
 			pr_debug("%s: sk closed\n", __func__);
@@ -1114,8 +1112,7 @@ static int quic_wait_for_stream_send(struct sock *sk,
 	int err = 0;
 
 	for (;;) {
-		prepare_to_wait_exclusive(sk_sleep(sk), &wait,
-					  TASK_INTERRUPTIBLE);
+		prepare_to_wait(sk_sleep(sk), &wait, TASK_INTERRUPTIBLE);
 		if (quic_is_closed(sk)) {
 			err = -EPIPE;
 			pr_debug("%s: sk closed\n", __func__);
@@ -1406,8 +1403,7 @@ static int quic_wait_for_packet(struct sock *sk, struct list_head *head,
 	for (;;) {
 		if (!list_empty(head))
 			break;
-		prepare_to_wait_exclusive(sk_sleep(sk), &wait,
-					  TASK_INTERRUPTIBLE);
+		prepare_to_wait(sk_sleep(sk), &wait, TASK_INTERRUPTIBLE);
 		if (quic_is_closed(sk)) {
 			err = -ENOTCONN;
 			pr_debug("%s: sk closed\n", __func__);
