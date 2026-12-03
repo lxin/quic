@@ -652,7 +652,11 @@ void quic_udp_conf_init(struct sock *sk, struct udp_port_cfg *conf,
 int quic_flow_route(struct sock *sk, union quic_addr *da, union quic_addr *sa,
 		    struct flowi *fl)
 {
-	if (sa->sa.sa_family && da->sa.sa_family != sa->sa.sa_family)
+	/* A wildcard source has no address, so let routing match the
+	 * destination's family; only a specific bound source conflicts.
+	 */
+	if (sa->sa.sa_family && da->sa.sa_family != sa->sa.sa_family &&
+	    !quic_is_any_addr(sa))
 		return -EINVAL;
 
 	return quic_af_ipv4(da) ? quic_v4_flow_route(sk, da, sa, fl) :
