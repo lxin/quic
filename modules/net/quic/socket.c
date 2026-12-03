@@ -1689,6 +1689,10 @@ static int quic_accept_sock_init(struct sock *nsk, struct sock *sk)
 	quic_sock_fetch_transport_param(sk, &param);
 	quic_sock_apply_transport_param(nsk, &param);
 
+	/* Inherit the listen socket's UDP binding, avoiding a rebind that
+	 * would re-check the privileged port and UID at accept().
+	 */
+	quic_path_share_usock(quic_paths(nsk), quic_paths(sk));
 	return 0;
 }
 
@@ -1706,9 +1710,6 @@ static int quic_accept_sock_setup(struct sock *sk,
 	int err;
 
 	quic_path_set_saddr(paths, 0, &req->daddr);
-	err = quic_path_bind(sk, paths, 0);
-	if (err)
-		return err;
 	quic_set_sk_addr(sk, &req->daddr, true);
 
 	lock_sock_nested(sk, SINGLE_DEPTH_NESTING);

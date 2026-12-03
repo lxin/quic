@@ -260,6 +260,19 @@ int quic_path_bind(struct sock *sk, struct quic_path_group *paths, u8 path)
 	return -EADDRINUSE;
 }
 
+/* Share paths' path[0] UDP tunnel socket with npaths, taking a reference
+ * released by quic_path_unbind(). The caller must keep the source alive.
+ */
+void quic_path_share_usock(struct quic_path_group *npaths,
+			   struct quic_path_group *paths)
+{
+	struct quic_udp_sock *us = paths->path[0].udp_sk;
+
+	if (WARN_ON_ONCE(!us || !quic_udp_sock_get(us)))
+		return;
+	quic_path_set_udp_sk(&npaths->path[0], us);
+}
+
 /* Swaps the active and alternate QUIC paths.
  *
  * Promotes the alternate path (path[1]) to become the new active path
