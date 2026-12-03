@@ -662,6 +662,7 @@ static int quic_connect(struct sock *sk, struct sockaddr *addr, int addr_len)
 	 * address).
 	 */
 	quic_path_set_daddr(paths, 0, &a);
+	__sk_dst_reset(sk);
 	err = quic_packet_route(sk);
 	if (err)
 		goto out;
