@@ -797,6 +797,9 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level, s64 largest,
 
 		outq->inflight -= sent->len;
 		space->inflight -= sent->len;
+		if (level == QUIC_CRYPTO_APP && crypto->key_unacked &&
+		    (u64)sent->number >= crypto->key_send_pn)
+			crypto->key_unacked = 0;
 		/* Process the frames contained in the acknowledged packet. */
 		quic_outq_psent_sack_frames(sk, sent, gfp);
 

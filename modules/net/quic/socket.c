@@ -2104,6 +2104,9 @@ static int quic_sock_key_update(struct sock *sk, void *kopt, u32 optlen)
 	/* rfc9001#section-6.1: no key update before handshake confirmation. */
 	if (!quic_is_confirmed(sk))
 		return -EAGAIN;
+	/* rfc9001#section-6.1: the current keys must have been ACKed. */
+	if (crypto->key_unacked)
+		return -EAGAIN;
 
 	err = quic_crypto_key_update(crypto);
 	if (err)
@@ -2113,6 +2116,8 @@ static int quic_sock_key_update(struct sock *sk, void *kopt, u32 optlen)
 	crypto->key_derived = 0;
 	crypto->key_phase = !crypto->key_phase;
 	crypto->key_phase_pn = U64_MAX;
+	crypto->key_send_pn = U64_MAX;
+	crypto->key_unacked = 1;
 	return 0;
 }
 
