@@ -3559,6 +3559,15 @@ int quic_frame_parse_transport_params_ext(struct sock *sk,
 		type = QUIC_TRANSPORT_PARAM_ORIGINAL_DESTINATION_CONNECTION_ID;
 		if (!param_seen[quic_frame_param_idx(type)])
 			return -EINVAL;
+		/* rfc9368#section-4: a client reacting to a Version Negotiation
+		 * packet MUST NOT complete the handshake if version_information
+		 * is missing. rfc9368#section-8 exempts QUIC v1.
+		 */
+		type = QUIC_TRANSPORT_PARAM_VERSION_INFORMATION;
+		if (paths->version &&
+		    quic_packet(sk)->version != QUIC_VERSION_V1 &&
+		    !param_seen[quic_frame_param_idx(type)])
+			return -EPROTONOSUPPORT;
 	}
 	return 0;
 }
