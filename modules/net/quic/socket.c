@@ -2317,7 +2317,12 @@ static int quic_sock_set_alpn(struct sock *sk, u8 *data, u32 len)
 	struct quic_data tmp, *alpns = quic_alpn(sk);
 	int err;
 
-	if (!len || len > QUIC_ALPN_MAX_LEN || quic_is_listen(sk))
+	if (quic_is_listen(sk))
+		return -EINVAL;
+	/* +1 for each name's length byte, +2 for the ProtocolNameList length,
+	 * matching the extension body the ClientHello parser bounds.
+	 */
+	if (!len || len + 1 + sizeof(__be16) > QUIC_ALPN_MAX_LEN)
 		return -EINVAL;
 
 	tmp.len  = len + 1;
