@@ -958,6 +958,28 @@ int quic_crypto_key_update(struct quic_crypto *crypto)
 }
 EXPORT_SYMBOL_GPL(quic_crypto_key_update);
 
+/* rfc9001#section-6.6: update the 1-RTT keys before the confidentiality
+ * limit.  The caller must ensure the handshake is confirmed.
+ */
+void quic_crypto_key_update_auto(struct quic_crypto *crypto)
+{
+	u64 limit = crypto->cipher->txlimit;
+	u8 phase = crypto->key_phase;
+
+	if (crypto->tx_count[phase] < limit - limit / 4)
+		return;
+	if (crypto->key_pending || atomic_read(&crypto->async_pending[!phase]))
+		return;
+	if (quic_crypto_key_update(crypto))
+		return;
+
+	crypto->key_pending = 1;
+	crypto->key_derived = 0;
+	crypto->key_phase = !phase;
+	crypto->key_phase_pn = U64_MAX;
+}
+EXPORT_SYMBOL_GPL(quic_crypto_key_update_auto);
+
 void quic_crypto_free(struct quic_crypto *crypto)
 {
 	if (crypto->rx_tfm[0])
