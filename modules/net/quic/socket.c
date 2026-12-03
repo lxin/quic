@@ -2101,6 +2101,9 @@ static int quic_sock_key_update(struct sock *sk, void *kopt, u32 optlen)
 
 	if (!quic_is_established(sk))
 		return -EPIPE;
+	/* rfc9001#section-6.1: no key update before handshake confirmation. */
+	if (!quic_is_confirmed(sk))
+		return -EAGAIN;
 
 	err = quic_crypto_key_update(crypto);
 	if (err)
