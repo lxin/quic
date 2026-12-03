@@ -2993,8 +2993,8 @@ int quic_packet_tail(struct sock *sk, struct quic_frame *frame)
 	    frame->path != packet->path || packet->padding || packet->last)
 		return 0;
 
-	/* Check if frame would exceed the current datagram MSS (excluding AEAD
-	 * tag).
+	/* Check if frame would exceed the current MSS. Both packet->len and
+	 * packet->mss already include the AEAD tag.
 	 */
 	if (packet->len + frame->len + frame->padding > packet->mss) {
 		/* If some data has already been added to packet, bail out. */
