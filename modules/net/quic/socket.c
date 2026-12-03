@@ -2899,14 +2899,18 @@ static int quic_sock_get_session_ticket(struct sock *sk, u32 len,
 	}
 
 out:
-	if (len < tlen)
+	if (len < tlen) {
+		memzero_explicit(key, sizeof(key));
 		return -EINVAL;
+	}
 	len = tlen;
 
+	err = 0;
 	if (copy_to_sockptr(optlen, &len, sizeof(len)) ||
 	    copy_to_sockptr(optval, ticket, len))
-		return -EFAULT;
-	return 0;
+		err = -EFAULT;
+	memzero_explicit(key, sizeof(key));
+	return err;
 }
 
 #define QUIC_TP_EXT_MAX_LEN	512
