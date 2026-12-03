@@ -1132,13 +1132,11 @@ static int quic_wait_for_stream_send(struct sock *sk,
 		}
 		if (!timeo) {
 			err = -EAGAIN;
-			/* If the stream is blocked due to flow control limits
-			 * (not socket buffer), return ENOSPC instead. This
-			 * distinction helps applications detect when they
-			 * should switch to sending on other streams (e.g., to
-			 * implement fair scheduling).
+			/* Return ENOSPC when the stream's own flow-control
+			 * quota is exhausted, so apps know switching streams
+			 * may help.
 			 */
-			if (quic_outq_wspace(sk, stream) < (u64)len)
+			if (stream->send.bytes + len > stream->send.max_bytes)
 				err = -ENOSPC;
 			break;
 		}
