@@ -730,6 +730,15 @@ out:
 		crypto->key_pending = 1;
 		crypto->key_derived = 0;
 		crypto->key_phase = !crypto->key_phase;
+		crypto->key_phase_pn = U64_MAX;
+	}
+	/* rfc9001#section-6.4: old keys used after newer keys. */
+	if (cb->key_phase == crypto->key_phase) {
+		if (cb->number < crypto->key_phase_pn)
+			crypto->key_phase_pn = cb->number;
+	} else if (cb->number > crypto->key_phase_pn) {
+		cb->errcode = QUIC_TRANSPORT_ERROR_KEY_UPDATE;
+		return -EINVAL;
 	}
 	/* rfc9001#section-6.1:
 	 *

@@ -51,6 +51,7 @@ struct quic_crypto {
 	u64 key_update_send_time;
 	u64 key_update_time; /* Duration to retain old keys after key update */
 	u64 rx_fails;        /* Failures decrypted */
+	u64 key_phase_pn;    /* Lowest PN received with the current key phase */
 	u32 version;         /* QUIC version in use */
 
 	u8 ticket_ready:1; /* True if a session ticket is ready to read */
