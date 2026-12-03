@@ -20,7 +20,7 @@ struct quic_outqueue {
 	/* Flow Control */
 	u64 last_max_bytes; /* Maximum send bytes peer allowed at last update */
 	u64 max_bytes;      /* Current maximum bytes we can send */
-	u64 bytes;          /* Bytes already sent to peer */
+	u64 bytes;          /* Bytes queued (flow-control offset) */
 
 	/* Use for 0-RTT/1-RTT DATA (re)transmit, as QUIC_SKB_CB(skb)->level is
 	 * always QUIC_CRYPTO_APP. Set this level to QUIC_CRYPTO_EARLY or

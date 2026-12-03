@@ -38,7 +38,7 @@ struct quic_stream {
 		/* Sending-side stream level flow control */
 		u64 last_max_bytes; /* Max send offset advertised by peer */
 		u64 max_bytes;      /* Max offset allowed to send */
-		u64 bytes;          /* Bytes already sent to peer */
+		u64 bytes;          /* Bytes queued (flow-control offset) */
 
 		u32 errcode; /* App error code for RESET_STREAM */
 		u32 frags;   /* STREAM frames sent but not yet acked */
