@@ -317,8 +317,12 @@ struct sock *quic_listen_sock_lookup(struct sk_buff *skb, union quic_addr *sa,
 	 * hashtable size is fixed and a listen sk can not rehashed.
 	 */
 out:
-	if (sk && sk->sk_reuseport)
-		sk = reuseport_select_sock(sk, quic_addr_hash(net, da), skb, 0);
+	if (sk && sk->sk_reuseport) {
+		tmp = reuseport_select_sock(sk, quic_addr_hash(net, da),
+					    skb, 0);
+		if (tmp)
+			sk = tmp;
+	}
 
 	if (sk && unlikely(!refcount_inc_not_zero(&sk->sk_refcnt)))
 		sk = NULL;
