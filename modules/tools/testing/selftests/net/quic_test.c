@@ -1634,7 +1634,8 @@ static int test_notification(int connectfd, int acceptfd)
 	if (send_pass(connectfd, NULL, 0, sid, flags))
 		return -1;
 	if (recv_event_stream_update(connectfd, sid,
-				     QUIC_STREAM_SEND_STATE_RECVD, 0, 0))
+				     QUIC_STREAM_SEND_STATE_RECVD, 0,
+				     sizeof(msg)))
 		return -1;
 	printf("[] Stream SEND_STATE_RECVD\n");
 
