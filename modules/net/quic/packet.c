@@ -542,7 +542,7 @@ static bool quic_packet_addrs_valid(struct sock *sk, struct sk_buff *skb,
 
 	quic_get_msg_addrs(skb, &packet->daddr, &packet->saddr);
 
-	if (QUIC_SKB_CB(skb)->seqno != -1) /* Found by addrs; skip checks. */
+	if (QUIC_SKB_CB(skb)->seqno == -1) /* Found by addrs; skip checks. */
 		return true;
 
 	if (!strict)
