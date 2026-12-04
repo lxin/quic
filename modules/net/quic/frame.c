@@ -2479,6 +2479,7 @@ static void quic_frame_stream_ack(struct sock *sk, struct quic_frame *frame,
 	/* Notify that stream received all data by peer. */
 	update.id = stream->id;
 	update.state = QUIC_STREAM_SEND_STATE_RECVD;
+	update.finalsz = stream->send.bytes;
 	quic_inq_event_recv(sk, QUIC_EVENT_STREAM_UPDATE, &update,
 			    sizeof(update), gfp);
 
