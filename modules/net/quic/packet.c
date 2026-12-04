@@ -2003,16 +2003,20 @@ static int quic_packet_app_process_done(struct sock *sk, struct sk_buff *skb,
 	}
 
 	if (quic_stream_max_streams_update(streams, &max_uni, &max_bidi)) {
-		/* Stream limits changed: advertise updated credits. */
+		/* Stream limits changed: advertise updated credits. Restore the
+		 * pending flag on send failure so a later packet retries.
+		 */
 		if (max_uni) {
 			frame = QUIC_FRAME_MAX_STREAMS_UNI;
-			quic_outq_transmit_frame(sk, frame, &max_uni, 0, true,
-						 gfp);
+			if (quic_outq_transmit_frame(sk, frame, &max_uni, 0,
+						     true, gfp))
+				streams->recv.uni_pending = 1;
 		}
 		if (max_bidi) {
 			frame = QUIC_FRAME_MAX_STREAMS_BIDI;
-			quic_outq_transmit_frame(sk, frame, &max_bidi, 0, true,
-						 gfp);
+			if (quic_outq_transmit_frame(sk, frame, &max_bidi, 0,
+						     true, gfp))
+				streams->recv.bidi_pending = 1;
 		}
 	}
 
