@@ -968,7 +968,7 @@ void quic_outq_update_loss_timer(struct sock *sk)
 
 out:
 	if (time > now + t)
-		t = time - now;
+		t = min_t(u64, time - now, U32_MAX);
 	quic_timer_reset(sk, QUIC_TIMER_LOSS, t);
 }
 
