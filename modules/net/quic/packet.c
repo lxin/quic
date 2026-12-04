@@ -1685,6 +1685,7 @@ static int quic_packet_handshake_process(struct sock *sk, struct sk_buff *skb,
 			 * quic_packet_app_process().
 			 */
 			cb->number_offset = 0;
+			cb->level = QUIC_CRYPTO_APP;
 			quic_packet_process(sk, skb, gfp);
 			skb = NULL;
 			break;
