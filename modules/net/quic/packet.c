@@ -1714,7 +1714,10 @@ static int quic_packet_handshake_process(struct sock *sk, struct sk_buff *skb,
 				break;
 			}
 			QUIC_INC_STATS(net, QUIC_MIB_PKT_DECDROP);
-			break;
+			/* rfc9000#section-12.2: skip only this packet and keep
+			 * processing the remaining coalesced packets.
+			 */
+			goto next;
 		}
 		if (!cb->resume) /* Synchronous decrypt (fast path). */
 			QUIC_INC_STATS(net, QUIC_MIB_PKT_DECFASTPATHS);
@@ -1742,11 +1745,10 @@ static int quic_packet_handshake_process(struct sock *sk, struct sk_buff *skb,
 		if (err) {
 			if (err > 0) { /* ACK if PN already marked. */
 				packet->ack_eliciting = 1;
-				err = 0;
 				goto skip;
 			}
 			QUIC_INC_STATS(net, QUIC_MIB_PKT_INVNUMDROP);
-			break;
+			goto next;
 		}
 
 		/* Prepare a 'coalesced' frame for parsing and processing. */
@@ -1816,9 +1818,6 @@ skip:
 			quic_outq_retransmit_mark(sk, cb->level, false);
 			quic_outq_update_loss_timer(sk);
 		}
-		cb->resume = 0; /* Clear resume for next decryption */
-		/* Reset to mark header decryption incomplete. */
-		cb->number_len = 0;
 		if (!packet->ack_eliciting)
 			goto next; /* No ACK-eliciting frame: skip ACK. */
 
@@ -1867,6 +1866,10 @@ skip:
 			break;
 		}
 next:
+		err = 0;
+		cb->resume = 0; /* Clear resume for next decryption */
+		/* Reset to mark header decryption incomplete. */
+		cb->number_len = 0;
 		/* Advance skb pointer to next QUIC packet. */
 		skb_pull(skb, cb->number_offset + cb->length);
 	}
