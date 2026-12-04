@@ -762,6 +762,7 @@ quic_frame_max_stream_data_create(struct sock *sk, void *data, u8 type,
 	if (!frame)
 		return ERR_PTR(-ENOMEM);
 	quic_put_data(frame->data, buf, frame_len);
+	frame->stream = stream;
 
 	return frame;
 }
