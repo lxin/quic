@@ -1722,7 +1722,7 @@ static int quic_packet_handshake_process(struct sock *sk, struct sk_buff *skb,
 			QUIC_INC_STATS(net, QUIC_MIB_PKT_DECDROP);
 			break;
 		}
-		if (!cb->resume) /* Already decrypted (parse_alpn or async). */
+		if (!cb->resume) /* Synchronous decrypt (fast path). */
 			QUIC_INC_STATS(net, QUIC_MIB_PKT_DECFASTPATHS);
 		if (quic_hshdr(skb)->reserved) {
 			/* rfc9000#section-17.2:
@@ -2167,7 +2167,7 @@ static int quic_packet_app_process(struct sock *sk, struct sk_buff *skb,
 		quic_inq_event_recv(sk, QUIC_EVENT_KEY_UPDATE, &key_phase,
 				    sizeof(key_phase), gfp);
 	}
-	if (!cb->resume) /* No decryption (disabled 1-RTT or async).*/
+	if (!cb->resume) /* Synchronous decrypt (fast path). */
 		QUIC_INC_STATS(net, QUIC_MIB_PKT_DECFASTPATHS);
 	if (quic_hdr(skb)->reserved) {
 		/* rfc9000#section-17.2:
