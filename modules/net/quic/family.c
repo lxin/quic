@@ -612,17 +612,6 @@ static void quic_v6_set_sk_addr(struct sock *sk, union quic_addr *a, bool src)
 	}
 }
 
-static void quic_v4_set_sk_ecn(struct sock *sk, u8 ecn)
-{
-	inet_sk(sk)->tos = ((inet_sk(sk)->tos & ~INET_ECN_MASK) | ecn);
-}
-
-static void quic_v6_set_sk_ecn(struct sock *sk, u8 ecn)
-{
-	quic_v4_set_sk_ecn(sk, ecn);
-	inet6_sk(sk)->tclass = ((inet6_sk(sk)->tclass & ~INET_ECN_MASK) | ecn);
-}
-
 u32 quic_encap_len(union quic_addr *a)
 {
 	return (quic_af_ipv4(a) ? sizeof(struct iphdr) :
@@ -734,12 +723,6 @@ void quic_set_sk_addr(struct sock *sk, union quic_addr *a, bool src)
 {
 	quic_pf_ipv4(sk) ? quic_v4_set_sk_addr(sk, a, src) :
 			   quic_v6_set_sk_addr(sk, a, src);
-}
-
-void quic_set_sk_ecn(struct sock *sk, u8 ecn)
-{
-	quic_pf_ipv4(sk) ? quic_v4_set_sk_ecn(sk, ecn) :
-			   quic_v6_set_sk_ecn(sk, ecn);
 }
 
 int quic_get_dev_if(struct sock *sk, union quic_addr *a)
