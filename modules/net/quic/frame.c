@@ -1245,7 +1245,10 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 	quic_pnspace_reset_ecn_acked(space);
 
 	smallest = largest - first_range;
-	/* Calculate ACK Delay, adjusted by the ACK delay exponent. */
+	/* Adjust by the ACK delay exponent, capping to avoid shift/u32
+	 * overflow; an overlarge delay is dropped by the RTT update.
+	 */
+	delay = min_t(u64, delay, U32_MAX >> outq->ack_delay_exponent);
 	delay <<= outq->ack_delay_exponent;
 	if (quic_is_established(sk) && delay > cong->max_ack_delay)
 		delay = cong->max_ack_delay;
