@@ -1294,7 +1294,7 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 	 */
 	if (space->max_pn_acked_seen > max_pn_acked &&
 	    !quic_pnspace_validate_ecn(space, ecn_count)) {
-		quic_set_sk_ecn(sk, 0);
+		INET_ECN_dontxmit(sk);
 		goto out;
 	}
 	if (quic_pnspace_set_ecn_peer(space, ecn_count)) {

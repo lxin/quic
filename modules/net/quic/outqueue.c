@@ -796,7 +796,7 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level, s64 largest,
 		 * validation has failed.
 		 */
 		if (sent->ecn) {
-			quic_set_sk_ecn(sk, INET_ECN_ECT_0);
+			INET_ECN_xmit(sk);
 			quic_pnspace_inc_ecn_acked(space, sent->ecn);
 		}
 
@@ -1275,7 +1275,7 @@ int quic_outq_probe_path_alt(struct sock *sk, bool cork, gfp_t gfp)
 	list_for_each_entry(sent, &quic_outq(sk)->packet_sent_list, list)
 		sent->ecn = 0;
 	paths->ecn_probes = 0;
-	quic_set_sk_ecn(sk, 0);
+	INET_ECN_dontxmit(sk);
 	/* Send PATH_CHALLENGE frame on the new path and reset path timer. */
 	quic_outq_transmit_frame(sk, QUIC_FRAME_PATH_CHALLENGE, NULL, 1, cork,
 				 gfp);
