@@ -2316,7 +2316,6 @@ quic_frame_datagram_create(struct sock *sk, void *data, u8 type, gfp_t gfp)
 	frame->bytes = (u16)msg_len;
 	frame->len = (u16)frame_len;
 	frame->dlen = frame->len;
-	frame->dgram = 1;
 
 	return frame;
 }
