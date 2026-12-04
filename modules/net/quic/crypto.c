@@ -616,6 +616,8 @@ int quic_crypto_encrypt(struct quic_crypto *crypto, struct sk_buff *skb,
 	if (crypto->tx_count[cb->key_phase] >= crypto->cipher->txlimit)
 		return -EKEYEXPIRED;
 	crypto->tx_count[cb->key_phase]++;
+	if (crypto->key_unacked && crypto->key_send_pn == U64_MAX)
+		crypto->key_send_pn = cb->number;
 	err = quic_crypto_payload_protect(crypto, skb, true, gfp);
 	if (err)
 		return err;
@@ -730,6 +732,17 @@ out:
 		crypto->key_pending = 1;
 		crypto->key_derived = 0;
 		crypto->key_phase = !crypto->key_phase;
+		crypto->key_phase_pn = U64_MAX;
+		crypto->key_send_pn = U64_MAX;
+		crypto->key_unacked = 1;
+	}
+	/* rfc9001#section-6.4: old keys used after newer keys. */
+	if (cb->key_phase == crypto->key_phase) {
+		if (cb->number < crypto->key_phase_pn)
+			crypto->key_phase_pn = cb->number;
+	} else if (cb->number > crypto->key_phase_pn) {
+		cb->errcode = QUIC_TRANSPORT_ERROR_KEY_UPDATE;
+		return -EINVAL;
 	}
 	/* rfc9001#section-6.1:
 	 *
@@ -948,6 +961,31 @@ int quic_crypto_key_update(struct quic_crypto *crypto)
 	return 0;
 }
 EXPORT_SYMBOL_GPL(quic_crypto_key_update);
+
+/* rfc9001#section-6.6: update the 1-RTT keys before the confidentiality
+ * limit.  The caller must ensure the handshake is confirmed.
+ */
+void quic_crypto_key_update_auto(struct quic_crypto *crypto)
+{
+	u64 limit = crypto->cipher->txlimit;
+	u8 phase = crypto->key_phase;
+
+	if (crypto->tx_count[phase] < limit - limit / 4)
+		return;
+	if (crypto->key_pending || crypto->key_unacked ||
+	    atomic_read(&crypto->async_pending[!phase]))
+		return;
+	if (quic_crypto_key_update(crypto))
+		return;
+
+	crypto->key_pending = 1;
+	crypto->key_derived = 0;
+	crypto->key_phase = !phase;
+	crypto->key_phase_pn = U64_MAX;
+	crypto->key_send_pn = U64_MAX;
+	crypto->key_unacked = 1;
+}
+EXPORT_SYMBOL_GPL(quic_crypto_key_update_auto);
 
 void quic_crypto_free(struct quic_crypto *crypto)
 {

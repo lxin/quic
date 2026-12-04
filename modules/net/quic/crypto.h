@@ -51,6 +51,8 @@ struct quic_crypto {
 	u64 key_update_send_time;
 	u64 key_update_time; /* Duration to retain old keys after key update */
 	u64 rx_fails;        /* Failures decrypted */
+	u64 key_phase_pn;    /* Lowest PN received with the current key phase */
+	u64 key_send_pn;     /* First PN sent with the current key phase */
 	u32 version;         /* QUIC version in use */
 
 	u8 ticket_ready:1; /* True if a session ticket is ready to read */
@@ -59,6 +61,7 @@ struct quic_crypto {
 	u8 send_ready:1;   /* TX encryption context is initialized */
 	u8 recv_ready:1;   /* RX decryption context is initialized */
 	u8 key_phase:1;    /* Current key phase being used (0 or 1) */
+	u8 key_unacked:1;  /* No packet sent with the current keys ACKed yet */
 
 	u64 send_offset; /* Number of handshake bytes sent by user */
 	u64 recv_offset; /* Number of handshake bytes read by user */
@@ -79,6 +82,7 @@ int quic_crypto_set_secret(struct quic_crypto *crypto,
 			   struct quic_crypto_secret *srt, u32 version);
 int quic_crypto_set_cipher(struct quic_crypto *crypto, u32 type);
 int quic_crypto_key_update(struct quic_crypto *crypto);
+void quic_crypto_key_update_auto(struct quic_crypto *crypto);
 
 int quic_crypto_encrypt(struct quic_crypto *crypto, struct sk_buff *skb,
 			gfp_t gfp);
