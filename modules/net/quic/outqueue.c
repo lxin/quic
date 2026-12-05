@@ -802,6 +802,9 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level, s64 largest,
 
 		outq->inflight -= sent->len;
 		space->inflight -= sent->len;
+		if (level == QUIC_CRYPTO_APP && crypto->key_unacked &&
+		    (u64)sent->number >= crypto->key_send_pn)
+			crypto->key_unacked = 0;
 		/* Process the frames contained in the acknowledged packet. */
 		quic_outq_psent_sack_frames(sk, sent, gfp);
 
@@ -923,6 +926,10 @@ static u64 quic_outq_get_pto_time(struct sock *sk, u8 *level)
 	if (time)
 		return time;
 
+	/* rfc9002#section-6.2.1: no 1-RTT PTO before handshake confirmation. */
+	if (!quic_is_confirmed(sk))
+		return time;
+
 	/* Check Application packet space PTO expiration time. */
 	s =  quic_pnspace(sk, QUIC_CRYPTO_APP);
 	if (s->inflight) {
@@ -959,6 +966,8 @@ void quic_outq_update_loss_timer(struct sock *sk)
 		return quic_timer_stop(sk, QUIC_TIMER_LOSS);
 
 	time = quic_outq_get_pto_time(sk, &level);
+	if (!time)
+		return quic_timer_stop(sk, QUIC_TIMER_LOSS);
 
 out:
 	if (time > now + t)
@@ -1211,7 +1220,8 @@ void quic_outq_transmit_pto(struct sock *sk)
 		return quic_timer_stop(sk, QUIC_TIMER_LOSS);
 
 	/* No loss detected, get PTO time and associated packet number space. */
-	quic_outq_get_pto_time(sk, &level);
+	if (!quic_outq_get_pto_time(sk, &level))
+		return quic_timer_stop(sk, QUIC_TIMER_LOSS);
 
 	/* Attempt to send one ACK-eliciting probe packets for PTO. */
 	if (quic_outq_transmit_single(sk, level, gfp))

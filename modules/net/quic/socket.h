@@ -213,6 +213,13 @@ static inline bool quic_is_established(struct sock *sk)
 	return sk->sk_state == QUIC_SS_ESTABLISHED;
 }
 
+/* rfc9001#section-4.1.2: confirmed when the Handshake keys are discarded. */
+static inline bool quic_is_confirmed(struct sock *sk)
+{
+	return quic_is_established(sk) &&
+	       !quic_crypto(sk, QUIC_CRYPTO_HANDSHAKE)->send_ready;
+}
+
 static inline bool quic_is_listen(struct sock *sk)
 {
 	return sk->sk_state == QUIC_SS_LISTENING;

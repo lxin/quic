@@ -2900,6 +2900,7 @@ static int quic_packet_xmit(struct sock *sk, struct sk_buff *skb, gfp_t gfp)
 	struct quic_packet *packet = quic_packet(sk);
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
 	struct net *net = sock_net(sk);
+	struct quic_crypto *crypto;
 	int err;
 
 	/* Associate skb with sk to ensure sk is valid during async encryption
@@ -2911,8 +2912,13 @@ static int quic_packet_xmit(struct sock *sk, struct sk_buff *skb, gfp_t gfp)
 	if (!quic_packet_taglen(packet))
 		goto xmit;
 
+	crypto = quic_crypto(sk, packet->level);
+	if (packet->level == QUIC_CRYPTO_APP && quic_is_confirmed(sk) &&
+	    !cb->resume)
+		quic_crypto_key_update_auto(crypto);
+
 	cb->crypto_done = quic_packet_encrypt_done;
-	err = quic_crypto_encrypt(quic_crypto(sk, packet->level), skb, gfp);
+	err = quic_crypto_encrypt(crypto, skb, gfp);
 	if (err) {
 		if (err == -EKEYEXPIRED && !quic_is_closed(sk)) {
 			struct quic_connection_close c = {};
