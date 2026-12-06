@@ -1306,7 +1306,7 @@ static int quic_frame_new_conn_id_process(struct sock *sk,
 					  gfp_t gfp)
 {
 	struct quic_conn_id_set *id_set = quic_dest(sk);
-	u64 seqno, prior, length, first;
+	u64 seqno, prior, length, first, last;
 	struct quic_conn_id dcid = {};
 	u8 *p = frame->data, *token;
 	u32 len = frame->len;
@@ -1335,9 +1335,11 @@ static int quic_frame_new_conn_id_process(struct sock *sk,
 	token = p + length;
 
 	/* Reject prior beyond the last CID to limit out-of-order
-	 * NEW_CONNECTION_ID frames cached in the list.
+	 * NEW_CONNECTION_ID frames cached in the list, unless the frame adds
+	 * the next CID and retires all earlier ones.
 	 */
-	if (prior > quic_conn_id_last_number(id_set))
+	last = quic_conn_id_last_number(id_set);
+	if (prior > last && (prior != last + 1 || seqno != prior))
 		return -EINVAL;
 
 	if (prior > seqno) {
