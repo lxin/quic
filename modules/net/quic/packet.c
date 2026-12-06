@@ -1280,7 +1280,11 @@ static int quic_packet_retry_process(struct sock *sk, struct sk_buff *skb)
 
 	hlen = QUIC_LONG_HLEN(&packet->dcid, &packet->scid);
 	len = skb->len - hlen;
-	if (len < QUIC_TAG_LEN) {
+	/* The token length is peer-chosen and is summed into the u16
+	 * accumulation in quic_packet_overhead(), so bound it here.
+	 */
+	if (len < QUIC_TAG_LEN ||
+	    len - QUIC_TAG_LEN > QUIC_RETRY_TOKEN_MAX_LEN) {
 		err = -EINVAL;
 		goto err;
 	}
