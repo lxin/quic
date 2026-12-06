@@ -3222,27 +3222,31 @@ static int quic_frame_get_version_info(u32 *versions, u8 *count, u8 **pp,
 				       u32 *plen, bool is_serv)
 {
 	u64 valuelen, v = 0;
-	u8 i, found = 0;
+	u8 n = 0, found = 0;
+	u32 i, total;
 
 	if (!quic_get_var(pp, plen, &valuelen) || !valuelen ||
 	    (u64)*plen < valuelen)
 		return -EINVAL;
 
-	if (valuelen % QUIC_VERSION_LEN ||
-	    valuelen > QUIC_VERSION_LEN * QUIC_MAX_VERSIONS)
+	if (valuelen % QUIC_VERSION_LEN)
 		return -EINVAL;
 
-	*count = (u8)(valuelen / QUIC_VERSION_LEN);
-	if (!*count)
-		return -EINVAL;
-	for (i = 0; i < *count; i++) {
+	/* Keep the Chosen Version, the first Available Version (to detect an
+	 * empty list) and the supported ones.
+	 */
+	total = (u32)(valuelen / QUIC_VERSION_LEN);
+	for (i = 0; i < total; i++) {
 		quic_get_int(pp, plen, &v, QUIC_VERSION_LEN);
 		if (!v)
 			return -EINVAL;
 		if (i > 0 && versions[0] == v)
 			found = 1;
-		versions[i] = v;
+		if (n < QUIC_MAX_VERSIONS &&
+		    (i < 2 || quic_packet_compatible_versions(v)))
+			versions[n++] = v;
 	}
+	*count = n;
 	/* rfc9368#section-4:
 	 *
 	 * If a server receives Version Information where the Chosen Version is
