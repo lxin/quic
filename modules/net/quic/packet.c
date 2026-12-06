@@ -1273,7 +1273,8 @@ static int quic_packet_retry_process(struct sock *sk, struct sk_buff *skb)
 
 	hlen = QUIC_LONG_HLEN(&packet->dcid, &packet->scid);
 	len = skb->len - hlen;
-	if (len < QUIC_TAG_LEN) {
+	if (len < QUIC_TAG_LEN ||
+	    len - QUIC_TAG_LEN > QUIC_TOKEN_MAX_LEN) {
 		err = -EINVAL;
 		goto err;
 	}
