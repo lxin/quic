@@ -3415,7 +3415,7 @@ int quic_frame_parse_transport_params_ext(struct sock *sk,
 				return -EINVAL;
 			value = quic_msec_to_usec(value);
 			if (value && value < QUIC_MIN_IDLE_TIMEOUT)
-				return -EINVAL;
+				value = QUIC_MIN_IDLE_TIMEOUT;
 			params->max_idle_timeout = value;
 			break;
 		case QUIC_TRANSPORT_PARAM_MAX_UDP_PAYLOAD_SIZE:
