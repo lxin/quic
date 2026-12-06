@@ -8,9 +8,6 @@
  *    Xin Long <lucien.xin@gmail.com>
  */
 
-#define QUIC_MAX_ACK_DELAY_EXPONENT	20
-#define QUIC_DEF_ACK_DELAY_EXPONENT	3
-
 enum {
 	QUIC_SACK_FLAG_NONE, /* No SACK pending (idle timeout) */
 	QUIC_SACK_FLAG_XMIT, /* Send previously queued SACK frames */
