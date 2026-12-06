@@ -3420,9 +3420,10 @@ int quic_frame_parse_transport_params_ext(struct sock *sk,
 		case QUIC_TRANSPORT_PARAM_MAX_UDP_PAYLOAD_SIZE:
 			if (!quic_get_param(&value, &p, &len))
 				return -EINVAL;
-			if (value < QUIC_MIN_UDP_PAYLOAD ||
-			    value > QUIC_MAX_UDP_PAYLOAD)
+			if (value < QUIC_MIN_UDP_PAYLOAD)
 				return -EINVAL;
+			if (value > QUIC_MAX_UDP_PAYLOAD)
+				value = QUIC_MAX_UDP_PAYLOAD;
 			params->max_udp_payload_size = value;
 			break;
 		case QUIC_TRANSPORT_PARAM_ACK_DELAY_EXPONENT:
