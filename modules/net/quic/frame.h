@@ -9,6 +9,11 @@
  */
 
 #define QUIC_TOKEN_MAX_LEN		120
+/* Fits the U8_MAX + 1 bytes that quic_frame_crypto_create() reserves for a
+ * Retry token in a Client Initial, once the token's varint length prefix is
+ * counted.
+ */
+#define QUIC_RETRY_TOKEN_MAX_LEN	254
 
 #define QUIC_TICKET_MIN_LEN		64
 #define QUIC_TICKET_MAX_LEN		4096
