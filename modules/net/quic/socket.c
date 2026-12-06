@@ -2109,6 +2109,10 @@ static int quic_sock_key_update(struct sock *sk, void *kopt, u32 optlen)
 	if (!quic_is_confirmed(sk))
 		return -EAGAIN;
 
+	/* Cannot re-install key while async crypto is in progress. */
+	if (unlikely(atomic_read(&crypto->async_pending[!crypto->key_phase])))
+		return -EBUSY;
+
 	err = quic_crypto_key_update(crypto);
 	if (err)
 		return err;
