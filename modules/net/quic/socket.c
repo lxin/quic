@@ -2556,6 +2556,9 @@ out:
 	/* Enter established state, and start PLPMTUD timer. */
 	quic_set_state(sk, QUIC_SS_ESTABLISHED);
 	quic_timer_start(sk, QUIC_TIMER_PMTU, paths->plpmtud_interval);
+	/* The server is confirmed now; arm the 1-RTT PTO. */
+	if (quic_is_serv(sk))
+		quic_outq_update_loss_timer(sk);
 	return 0;
 err:
 	quic_outq_transmit_close(sk, 0, QUIC_TRANSPORT_ERROR_INTERNAL,
