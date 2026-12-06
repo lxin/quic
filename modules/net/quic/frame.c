@@ -1306,7 +1306,7 @@ static int quic_frame_new_conn_id_process(struct sock *sk,
 					  gfp_t gfp)
 {
 	struct quic_conn_id_set *id_set = quic_dest(sk);
-	u64 seqno, prior, length, first;
+	u64 seqno, prior, length, first, last;
 	struct quic_conn_id dcid = {};
 	u8 *p = frame->data, *token;
 	u32 len = frame->len;
@@ -1325,9 +1325,16 @@ static int quic_frame_new_conn_id_process(struct sock *sk,
 	}
 	if (!quic_get_var(&p, &len, &seqno) || seqno > U32_MAX ||
 	    !quic_get_var(&p, &len, &prior) ||
-	    !quic_get_int(&p, &len, &length, 1) ||
-	    !length || length > QUIC_CONN_ID_MAX_LEN ||
-	    length + QUIC_CONN_ID_TOKEN_LEN > len)
+	    !quic_get_int(&p, &len, &length, 1))
+		return -EINVAL;
+	/* rfc9000#section-19.15: a Length outside 1..20 or a Retire Prior To
+	 * greater than the Sequence Number is a FRAME_ENCODING_ERROR.
+	 */
+	if (!length || length > QUIC_CONN_ID_MAX_LEN || prior > seqno) {
+		frame->errcode = QUIC_TRANSPORT_ERROR_FRAME_ENCODING;
+		return -EINVAL;
+	}
+	if (length + QUIC_CONN_ID_TOKEN_LEN > len)
 		return -EINVAL;
 
 	memcpy(dcid.data, p, length);
@@ -1335,23 +1342,12 @@ static int quic_frame_new_conn_id_process(struct sock *sk,
 	token = p + length;
 
 	/* Reject prior beyond the last CID to limit out-of-order
-	 * NEW_CONNECTION_ID frames cached in the list.
+	 * NEW_CONNECTION_ID frames cached in the list, unless the frame adds
+	 * the next CID and retires all earlier ones.
 	 */
-	if (prior > quic_conn_id_last_number(id_set))
+	last = quic_conn_id_last_number(id_set);
+	if (prior > last && (prior != last + 1 || seqno != prior))
 		return -EINVAL;
-
-	if (prior > seqno) {
-		/* rfc9000#section-19.15:
-		 *
-		 * The value in the Retire Prior To field MUST be less than or
-		 * equal to the value in the Sequence Number field. Receiving a
-		 * value in the Retire Prior To field that is greater than that
-		 * in the Sequence Number field MUST be treated as a connection
-		 * error of type FRAME_ENCODING_ERROR.
-		 */
-		frame->errcode = QUIC_TRANSPORT_ERROR_FRAME_ENCODING;
-		return -EINVAL;
-	}
 
 	first = quic_conn_id_first_number(id_set);
 	if (seqno < first) /* This seqno was already used, skip processing. */
@@ -1423,8 +1419,7 @@ static int quic_frame_retire_conn_id_process(struct sock *sk,
 		frame->errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
 		return -EINVAL;
 	}
-	if (!quic_get_var(&p, &len, &seqno) ||
-	    seqno + 1 + id_set->max_count > U32_MAX)
+	if (!quic_get_var(&p, &len, &seqno))
 		return -EINVAL;
 
 	if (QUIC_SKB_CB(frame->skb)->seqno == seqno) {
@@ -1448,6 +1443,8 @@ static int quic_frame_retire_conn_id_process(struct sock *sk,
 		frame->errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
 		return -EINVAL;
 	}
+	if (seqno + 1 + id_set->max_count > U32_MAX)
+		return -EINVAL;
 	conn_id = quic_conn_id_find(id_set, seqno);
 	if (seqno >= first && conn_id && !quic_conn_id_dead(conn_id)) {
 		if (id_set->use_count == 1) {
@@ -2654,7 +2651,7 @@ static const struct quic_frame_ops quic_frame_ops[QUIC_FRAME_MAX + 1] = {
 	quic_frame_create_and_process_and_ack(streams_blocked_uni,
 					      QUIC_A___R__01),
 	quic_frame_create_and_process_and_ack(new_conn_id, QUIC_A__PR__01),
-	quic_frame_create_and_process_and_ack(retire_conn_id, QUIC_A___R__01),
+	quic_frame_create_and_process_and_ack(retire_conn_id, QUIC_A___R___1),
 	quic_frame_create_and_process_and_ack(path_challenge, QUIC_A__P___01),
 	quic_frame_create_and_process_and_ack(path_response, QUIC_A__P____1),
 	quic_frame_create_and_process_and_ack(connection_close, QUIC_A_N__IH01),
