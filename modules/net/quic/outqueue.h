@@ -8,6 +8,9 @@
  *    Xin Long <lucien.xin@gmail.com>
  */
 
+#define QUIC_MAX_ACK_DELAY_EXPONENT	20
+#define QUIC_DEF_ACK_DELAY_EXPONENT	3
+
 struct quic_outqueue {
 	/* Sent packets, for ACK + loss detection */
 	struct list_head packet_sent_list;
