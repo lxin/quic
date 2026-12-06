@@ -1548,9 +1548,9 @@ static int test_connection(int connectfd, int acceptfd)
 		return -1;
 	printf("[] Reject setting NULL token value\n");
 
-	if (setopt_fail(connectfd, QUIC_SOCKOPT_TOKEN, msg, 121))
+	if (setopt_fail(connectfd, QUIC_SOCKOPT_TOKEN, msg, 255))
 		return -1;
-	printf("[] Reject setting oversized token (>120 bytes)\n");
+	printf("[] Reject setting oversized token (>254 bytes)\n");
 
 	/* Session Ticket */
 	if (getopt_session_ticket(connectfd, 0))

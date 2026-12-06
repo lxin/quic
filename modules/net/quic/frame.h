@@ -8,7 +8,7 @@
  *    Xin Long <lucien.xin@gmail.com>
  */
 
-#define QUIC_TOKEN_MAX_LEN		120
+#define QUIC_TOKEN_MAX_LEN		254
 
 #define QUIC_TICKET_MIN_LEN		64
 #define QUIC_TICKET_MAX_LEN		4096
