@@ -501,6 +501,15 @@ int quic_inq_handshake_recv(struct sock *sk, struct quic_frame *frame,
 		return 0;
 	}
 
+	/* rfc9001#section-4.1.3: no new data at a previous level. */
+	if ((level == QUIC_CRYPTO_INITIAL &&
+	     quic_crypto(sk, QUIC_CRYPTO_HANDSHAKE)->recv_ready) ||
+	    (level == QUIC_CRYPTO_HANDSHAKE &&
+	     quic_crypto(sk, QUIC_CRYPTO_APP)->recv_ready)) {
+		frame->errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
+		return -EINVAL;
+	}
+
 	if (crypto_offset < offset)
 		rcvbuf = QUIC_RCVBUF_OOO_LIMIT(sk);
 	if (sk_rmem_alloc_get(sk) + frame->bytes > rcvbuf ||
