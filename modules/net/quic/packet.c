@@ -1962,6 +1962,10 @@ static void quic_packet_path_alt_process(struct sock *sk, struct sk_buff *skb,
 	 * was successfully swapped in as active.
 	 */
 	quic_path_unbind(sk, paths, 1);
+	/* A frame created after the swap is still tagged with the old path,
+	 * which this unbind has just zeroed.
+	 */
+	quic_outq_update_path(sk);
 	quic_conn_id_set_alt(quic_dest(sk), NULL);
 	/* Update the active source connection ID after connection migration.
 	 * This ID is not used in 1-RTT packets but is tracked to detect

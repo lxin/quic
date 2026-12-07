@@ -106,6 +106,7 @@ void quic_timer_path_handler(struct sock *sk)
 		}
 		/* Probing failed; drop the alternate path. */
 		quic_path_unbind(sk, paths, 1);
+		quic_outq_update_path(sk);
 	}
 
 	/* Send PING to keep the path alive and help detect NAT rebinding. */
