@@ -1330,9 +1330,16 @@ static int quic_frame_new_conn_id_process(struct sock *sk,
 	}
 	if (!quic_get_var(&p, &len, &seqno) || seqno > U32_MAX ||
 	    !quic_get_var(&p, &len, &prior) ||
-	    !quic_get_int(&p, &len, &length, 1) ||
-	    !length || length > QUIC_CONN_ID_MAX_LEN ||
-	    length + QUIC_CONN_ID_TOKEN_LEN > len)
+	    !quic_get_int(&p, &len, &length, 1))
+		return -EINVAL;
+	/* rfc9000#section-19.15: a Length outside 1..20 or a Retire Prior To
+	 * greater than the Sequence Number is a FRAME_ENCODING_ERROR.
+	 */
+	if (!length || length > QUIC_CONN_ID_MAX_LEN || prior > seqno) {
+		frame->errcode = QUIC_TRANSPORT_ERROR_FRAME_ENCODING;
+		return -EINVAL;
+	}
+	if (length + QUIC_CONN_ID_TOKEN_LEN > len)
 		return -EINVAL;
 
 	memcpy(dcid.data, p, length);
@@ -1346,19 +1353,6 @@ static int quic_frame_new_conn_id_process(struct sock *sk,
 	last = quic_conn_id_last_number(id_set);
 	if (prior > last && seqno != last + 1)
 		return -EINVAL;
-
-	if (prior > seqno) {
-		/* rfc9000#section-19.15:
-		 *
-		 * The value in the Retire Prior To field MUST be less than or
-		 * equal to the value in the Sequence Number field. Receiving a
-		 * value in the Retire Prior To field that is greater than that
-		 * in the Sequence Number field MUST be treated as a connection
-		 * error of type FRAME_ENCODING_ERROR.
-		 */
-		frame->errcode = QUIC_TRANSPORT_ERROR_FRAME_ENCODING;
-		return -EINVAL;
-	}
 
 	first = quic_conn_id_first_number(id_set);
 	if (seqno < first) /* This seqno was already used, skip processing. */
@@ -1430,8 +1424,7 @@ static int quic_frame_retire_conn_id_process(struct sock *sk,
 		frame->errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
 		return -EINVAL;
 	}
-	if (!quic_get_var(&p, &len, &seqno) ||
-	    seqno + 1 + id_set->max_count > U32_MAX)
+	if (!quic_get_var(&p, &len, &seqno))
 		return -EINVAL;
 
 	if (QUIC_SKB_CB(frame->skb)->seqno == seqno) {
@@ -1455,6 +1448,8 @@ static int quic_frame_retire_conn_id_process(struct sock *sk,
 		frame->errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
 		return -EINVAL;
 	}
+	if (seqno + 1 + id_set->max_count > U32_MAX)
+		return -EINVAL;
 	conn_id = quic_conn_id_find(id_set, seqno);
 	if (seqno >= first && conn_id && !quic_conn_id_dead(conn_id)) {
 		if (id_set->use_count == 1) {
