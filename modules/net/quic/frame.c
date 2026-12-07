@@ -2665,7 +2665,7 @@ static const struct quic_frame_ops quic_frame_ops[QUIC_FRAME_MAX + 1] = {
 	quic_frame_create_and_process_and_ack(streams_blocked_uni,
 					      QUIC_A___R__01),
 	quic_frame_create_and_process_and_ack(new_conn_id, QUIC_A__PR__01),
-	quic_frame_create_and_process_and_ack(retire_conn_id, QUIC_A___R__01),
+	quic_frame_create_and_process_and_ack(retire_conn_id, QUIC_A___R___1),
 	quic_frame_create_and_process_and_ack(path_challenge, QUIC_A__P___01),
 	quic_frame_create_and_process_and_ack(path_response, QUIC_A__P____1),
 	quic_frame_create_and_process_and_ack(connection_close, QUIC_A_N__IH01),
