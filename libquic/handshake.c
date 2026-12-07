@@ -1079,6 +1079,8 @@ int quic_session_set_alpn(gnutls_session_t session, const void *alpns, size_t si
 	memcpy(data, alpns, size);
 	s = strtok(data, ",");
 	while (s) {
+		if (count == sizeof(alpn_data) / sizeof(alpn_data[0]))
+			return -EINVAL;
 		while (*s == ' ')
 			s++;
 		alpn_data[count].data = (unsigned char *)s;
