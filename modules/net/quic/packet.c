@@ -2897,7 +2897,7 @@ init:
 }
 
 /* rfc9001#section-6.6: update the keys before the confidentiality limit. */
-static void quic_packet_key_update_check(struct sock *sk)
+static void quic_packet_key_update_check(struct sock *sk, gfp_t gfp)
 {
 	struct quic_crypto *crypto = quic_crypto(sk, QUIC_CRYPTO_APP);
 	u64 limit = crypto->cipher->txlimit;
@@ -2914,9 +2914,14 @@ static void quic_packet_key_update_check(struct sock *sk)
 	if (quic_crypto_key_update(crypto))
 		return;
 
+	phase = !phase;
 	crypto->key_pending = 1;
 	crypto->key_derived = 0;
-	crypto->key_phase = !phase;
+	crypto->key_phase = phase;
+
+	/* Notify application of the stack-initiated key phase change. */
+	quic_inq_event_recv(sk, QUIC_EVENT_KEY_UPDATE, &phase, sizeof(phase),
+			    gfp);
 }
 
 /* Transmit a QUIC packet, possibly encrypting and bundling it. */
@@ -2937,7 +2942,7 @@ static int quic_packet_xmit(struct sock *sk, struct sk_buff *skb, gfp_t gfp)
 		goto xmit;
 
 	if (packet->level == QUIC_CRYPTO_APP && !cb->resume)
-		quic_packet_key_update_check(sk);
+		quic_packet_key_update_check(sk, gfp);
 
 	cb->crypto_done = quic_packet_encrypt_done;
 	err = quic_crypto_encrypt(quic_crypto(sk, packet->level), skb, gfp);
