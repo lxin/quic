@@ -2118,6 +2118,7 @@ static int quic_sock_key_update(struct sock *sk, void *kopt, u32 optlen)
 	crypto->key_pending = 1;
 	crypto->key_derived = 0;
 	crypto->key_phase = !crypto->key_phase;
+	crypto->key_phase_pn = U64_MAX;
 	return 0;
 }
 
