@@ -2896,6 +2896,29 @@ init:
 	goto out;
 }
 
+/* rfc9001#section-6.6: update the keys before the confidentiality limit. */
+static void quic_packet_key_update_check(struct sock *sk)
+{
+	struct quic_crypto *crypto = quic_crypto(sk, QUIC_CRYPTO_APP);
+	u64 limit = crypto->cipher->txlimit;
+	u8 phase = crypto->key_phase;
+
+	if (likely(crypto->tx_count[phase] < limit - limit / 4))
+		return;
+	/* rfc9001#section-6.1: no key update before handshake confirmation. */
+	if (!quic_is_confirmed(sk))
+		return;
+	/* Cannot re-install key while async crypto is in progress. */
+	if (atomic_read(&crypto->async_pending[!phase]))
+		return;
+	if (quic_crypto_key_update(crypto))
+		return;
+
+	crypto->key_pending = 1;
+	crypto->key_derived = 0;
+	crypto->key_phase = !phase;
+}
+
 /* Transmit a QUIC packet, possibly encrypting and bundling it. */
 static int quic_packet_xmit(struct sock *sk, struct sk_buff *skb, gfp_t gfp)
 {
@@ -2912,6 +2935,9 @@ static int quic_packet_xmit(struct sock *sk, struct sk_buff *skb, gfp_t gfp)
 	/* Skip encryption if taglen == 0 (e.g., disable_1rtt_encryption). */
 	if (!quic_packet_taglen(packet))
 		goto xmit;
+
+	if (packet->level == QUIC_CRYPTO_APP && !cb->resume)
+		quic_packet_key_update_check(sk);
 
 	cb->crypto_done = quic_packet_encrypt_done;
 	err = quic_crypto_encrypt(quic_crypto(sk, packet->level), skb, gfp);
