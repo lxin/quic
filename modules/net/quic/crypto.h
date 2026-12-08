@@ -75,6 +75,16 @@ static inline void quic_crypto_discard(struct quic_crypto *crypto)
 	crypto->send_ready = 0;
 }
 
+/* Check if the TX count is within a 1/4 margin of the cipher's confidentiality
+ * limit, to trigger a key update.
+ */
+static inline bool quic_crypto_near_txlimit(struct quic_crypto *crypto)
+{
+	u64 limit = crypto->cipher->txlimit;
+
+	return crypto->tx_count[crypto->key_phase] >= limit - limit / 4;
+}
+
 int quic_crypto_set_secret(struct quic_crypto *crypto,
 			   struct quic_crypto_secret *srt, u32 version);
 int quic_crypto_set_cipher(struct quic_crypto *crypto, u32 type);

@@ -2257,6 +2257,35 @@ int quic_packet_process(struct sock *sk, struct sk_buff *skb, gfp_t gfp)
 	return quic_packet_app_process(sk, skb, gfp);
 }
 
+/* Update the keys before the confidentiality limit. Runs in process context
+ * from the workqueue because setkey may sleep.
+ */
+static void quic_packet_key_update(struct sock *sk)
+{
+	struct quic_crypto *crypto = quic_crypto(sk, QUIC_CRYPTO_APP);
+	u8 phase = crypto->key_phase;
+
+	/* rfc9001#section-6.1: no key update before handshake confirmation. */
+	if (!quic_is_confirmed(sk))
+		return;
+	if (likely(!quic_crypto_near_txlimit(crypto)))
+		return;
+	/* Cannot re-install key while async crypto is in progress. */
+	if (atomic_read(&crypto->async_pending[!phase]))
+		return;
+	if (quic_crypto_key_update(crypto))
+		return;
+
+	phase = !phase;
+	crypto->key_pending = 1;
+	crypto->key_derived = 0;
+	crypto->key_phase = phase;
+
+	/* Notify application of the stack-initiated key phase change. */
+	quic_inq_event_recv(sk, QUIC_EVENT_KEY_UPDATE, &phase, sizeof(phase),
+			    GFP_KERNEL);
+}
+
 /* Work function to process packets in the deferred list. */
 static void quic_packet_deferred_work(struct work_struct *work)
 {
@@ -2269,6 +2298,8 @@ static void quic_packet_deferred_work(struct work_struct *work)
 	head = &quic_packet(sk)->deferred_list;
 	while ((skb = __skb_dequeue(head)) != NULL)
 		quic_packet_process(sk, skb, GFP_KERNEL);
+
+	quic_packet_key_update(sk);
 	release_sock(sk);
 	sock_put(sk);
 }
@@ -2896,32 +2927,18 @@ init:
 	goto out;
 }
 
-/* rfc9001#section-6.6: update the keys before the confidentiality limit. */
-static void quic_packet_key_update_check(struct sock *sk, gfp_t gfp)
+/* rfc9001#section-6.6: near the confidentiality limit, so defer the key update
+ * to the workqueue, as the TX path may be atomic but setkey can sleep.
+ */
+static void quic_packet_key_update_schedule(struct sock *sk)
 {
 	struct quic_crypto *crypto = quic_crypto(sk, QUIC_CRYPTO_APP);
-	u64 limit = crypto->cipher->txlimit;
-	u8 phase = crypto->key_phase;
 
-	if (likely(crypto->tx_count[phase] < limit - limit / 4))
+	if (likely(!quic_crypto_near_txlimit(crypto)))
 		return;
-	/* rfc9001#section-6.1: no key update before handshake confirmation. */
-	if (!quic_is_confirmed(sk))
-		return;
-	/* Cannot re-install key while async crypto is in progress. */
-	if (atomic_read(&crypto->async_pending[!phase]))
-		return;
-	if (quic_crypto_key_update(crypto))
-		return;
-
-	phase = !phase;
-	crypto->key_pending = 1;
-	crypto->key_derived = 0;
-	crypto->key_phase = phase;
-
-	/* Notify application of the stack-initiated key phase change. */
-	quic_inq_event_recv(sk, QUIC_EVENT_KEY_UPDATE, &phase, sizeof(phase),
-			    gfp);
+	sock_hold(sk);
+	if (!queue_work(quic_wq, quic_work(sk)))
+		sock_put(sk);
 }
 
 /* Transmit a QUIC packet, possibly encrypting and bundling it. */
@@ -2942,7 +2959,7 @@ static int quic_packet_xmit(struct sock *sk, struct sk_buff *skb, gfp_t gfp)
 		goto xmit;
 
 	if (packet->level == QUIC_CRYPTO_APP && !cb->resume)
-		quic_packet_key_update_check(sk, gfp);
+		quic_packet_key_update_schedule(sk);
 
 	cb->crypto_done = quic_packet_encrypt_done;
 	err = quic_crypto_encrypt(quic_crypto(sk, packet->level), skb, gfp);
