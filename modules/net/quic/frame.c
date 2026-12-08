@@ -845,16 +845,22 @@ quic_frame_connection_close_create(struct sock *sk, void *data, u8 type,
 {
 	u8 *p, buf[QUIC_FRAME_BUF_LARGE], *phrase, *level = data;
 	struct quic_outqueue *outq = quic_outq(sk);
-	u32 frame_len, phrase_len = 0;
+	u32 frame_len, phrase_len = 0, ftype;
 	struct quic_frame *frame;
 
 	p = quic_put_var(buf, type);
 	p = quic_put_var(p, outq->close_errcode);
 
-	if (type == QUIC_FRAME_CONNECTION_CLOSE)
-		p = quic_put_var(p, outq->close_frame);
-
 	phrase = outq->close_phrase;
+	ftype = outq->close_frame;
+	if (type == QUIC_FRAME_CONNECTION_CLOSE) {
+		if (outq->close_errcode == QUIC_TRANSPORT_ERROR_APPLICATION) {
+			phrase = NULL;
+			ftype = 0;
+		}
+		p = quic_put_var(p, ftype);
+	}
+
 	if (phrase)
 		phrase_len = strlen(phrase);
 	p = quic_put_var(p, phrase_len);
