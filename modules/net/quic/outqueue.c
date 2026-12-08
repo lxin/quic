@@ -1285,13 +1285,17 @@ int quic_outq_probe_path_alt(struct sock *sk, bool cork, gfp_t gfp)
 	return 0;
 }
 
-/* Resets the path ID of all frames in the control and transmitted lists.
- * Called after connection migration is completed.
+/* Resets the path ID of all frames in the control and transmitted lists, and
+ * the path the next delayed ACK will be sent on.
+ * Called after a path is unbound or swapped.
  */
 void quic_outq_update_path(struct sock *sk)
 {
+	struct quic_pnspace *space = quic_pnspace(sk, QUIC_CRYPTO_APP);
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_frame *pos;
+
+	space->sack_path = 0;
 
 	list_for_each_entry(pos, &outq->control_list, list)
 		pos->path = 0;
