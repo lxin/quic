@@ -678,7 +678,10 @@ void quic_outq_transmit_app_close(struct sock *sk)
 		level = quic_paths(sk)->validated ? QUIC_CRYPTO_HANDSHAKE :
 						    QUIC_CRYPTO_INITIAL;
 		type = QUIC_FRAME_CONNECTION_CLOSE;
-		outq->close_errcode = QUIC_TRANSPORT_ERROR_APPLICATION;
+		/* Keep a TLS alert (rfc9001#section-4.8). */
+		if (outq->close_errcode < QUIC_TRANSPORT_ERROR_CRYPTO ||
+		    outq->close_errcode > QUIC_TRANSPORT_ERROR_CRYPTO + 0xff)
+			outq->close_errcode = QUIC_TRANSPORT_ERROR_APPLICATION;
 		goto out;
 	}
 
