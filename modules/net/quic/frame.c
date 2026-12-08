@@ -3407,6 +3407,8 @@ int quic_frame_parse_transport_params_ext(struct sock *sk,
 		case QUIC_TRANSPORT_PARAM_INITIAL_MAX_STREAMS_BIDI:
 			if (!quic_get_param(&value, &p, &len))
 				return -EINVAL;
+			if (value > QUIC_MAX_STREAMS_LIMIT)
+				return -EINVAL;
 			/* Limit the number of bidirectional streams to avoid
 			 * exhausting system memory.
 			 */
@@ -3416,6 +3418,8 @@ int quic_frame_parse_transport_params_ext(struct sock *sk,
 			break;
 		case QUIC_TRANSPORT_PARAM_INITIAL_MAX_STREAMS_UNI:
 			if (!quic_get_param(&value, &p, &len))
+				return -EINVAL;
+			if (value > QUIC_MAX_STREAMS_LIMIT)
 				return -EINVAL;
 			/* Limit the number of unidirectional streams to avoid
 			 * exhausting system memory.
