@@ -68,6 +68,8 @@ struct quic_handshake_ctx {
 	struct quic_rmsg rmsg;
 	uint8_t completed:1;
 	uint8_t is_serv:1;
+	uint8_t alert_set:1;
+	uint8_t alert;
 	struct quic_handshake_step_internal next_step;
 };
 
@@ -455,9 +457,37 @@ static int quic_alert_read(gnutls_session_t session,
 			   gnutls_alert_level_t alert_level,
 			   gnutls_alert_description_t alert_desc)
 {
+	struct quic_handshake_ctx *ctx = quic_handshake_ctx_get(session);
+
 	quic_log_notice("%s: %u %u %u %u", __func__,
 			!!session, gtls_level, alert_level, alert_desc);
+	if (ctx && alert_level == GNUTLS_AL_FATAL && !ctx->alert_set) {
+		ctx->alert = (uint8_t)alert_desc;
+		ctx->alert_set = 1;
+	}
 	return 0;
+}
+
+/* rfc9001#section-4.8: send the TLS alert as CRYPTO_ERROR on close. */
+static void quic_handshake_set_alert(gnutls_session_t session, int err)
+{
+	struct quic_handshake_ctx *ctx = quic_handshake_ctx_get(session);
+	int sockfd = gnutls_transport_get_int(session);
+	struct quic_connection_close close = {};
+	int alert, level;
+
+	if (ctx && ctx->alert_set) {
+		alert = ctx->alert;
+	} else {
+		alert = gnutls_error_to_alert(err, &level);
+		if (alert < 0)
+			return;
+	}
+
+	close.errcode = QUIC_TRANSPORT_ERROR_CRYPTO + alert;
+	if (setsockopt(sockfd, SOL_QUIC, QUIC_SOCKOPT_CONNECTION_CLOSE,
+		       &close, sizeof(close)))
+		quic_log_error("socket setsockopt connection_close error %d", errno);
 }
 
 static int quic_tp_recv(gnutls_session_t session, const uint8_t *buf, size_t len)
@@ -594,6 +624,7 @@ static int quic_handshake_process(gnutls_session_t session, uint8_t level,
 	return 0;
 err:
 	quic_log_gnutls_error(ret);
+	quic_handshake_set_alert(session, ret);
 	return ret;
 }
 
