@@ -2854,7 +2854,7 @@ static void quic_frame_free(struct quic_frame *frame)
 	 * since frame->skb shares a union with frame->flist, used only on TX.
 	 */
 	if (!frame->type && frame->skb) {
-		kfree_skb(frame->skb);
+		consume_skb(frame->skb);
 		goto out;
 	}
 
