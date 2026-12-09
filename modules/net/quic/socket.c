@@ -1661,6 +1661,7 @@ static int quic_accept_sock_init(struct sock *nsk, struct sock *sk)
 	nsk->sk_backlog_rcv = sk->sk_prot->backlog_rcv;
 	nsk->sk_max_ack_backlog = sk->sk_max_ack_backlog;
 
+	nsk->sk_userlocks = sk->sk_userlocks;
 	nsk->sk_sndbuf = sk->sk_sndbuf;
 	nsk->sk_rcvbuf = sk->sk_rcvbuf;
 	nsk->sk_rcvtimeo = sk->sk_rcvtimeo;
