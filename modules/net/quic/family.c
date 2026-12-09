@@ -641,11 +641,12 @@ void quic_udp_conf_init(struct sock *sk, struct udp_port_cfg *conf,
 int quic_flow_route(struct sock *sk, union quic_addr *da, union quic_addr *sa,
 		    struct flowi *fl)
 {
-	/* A wildcard source has no address, so let routing match the
-	 * destination's family; only a specific bound source conflicts.
+	/* Exempt only an IPv6 wildcard source: its dual-stack tunnel socket
+	 * can reach either family. An IPv4 wildcard stays tied to its AF_INET
+	 * socket and must not serve an IPv6 destination.
 	 */
 	if (sa->sa.sa_family && da->sa.sa_family != sa->sa.sa_family &&
-	    !quic_is_any_addr(sa))
+	    !(sa->sa.sa_family == AF_INET6 && quic_v6_is_any_addr(sa)))
 		return -EINVAL;
 
 	return quic_af_ipv4(da) ? quic_v4_flow_route(sk, da, sa, fl) :
