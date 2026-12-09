@@ -98,6 +98,7 @@ struct quic_path_group {
 	u32 keepalive_interval; /* Time interval to maintain path liveness */
 
 	u8 ecn_probes;  /* ECN probe counter */
+	u8 serv_scid:1; /* Server SCID adopted as DCID from first Initial */
 	u8 validated:1; /* Path validated with PATH_RESPONSE */
 	u8 blocked:1;   /* Blocked by anti-amplification limit */
 	u8 version:1;   /* Version negotiation performed */
