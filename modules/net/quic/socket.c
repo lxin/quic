@@ -968,9 +968,9 @@ static bool quic_sock_stream_available(struct sock *sk, s64 stream_id,
 }
 
 /* Wait until the given stream ID becomes available for sending. */
-static int quic_wait_for_stream(struct sock *sk, s64 stream_id, u32 flags)
+static int quic_wait_for_stream(struct sock *sk, s64 stream_id, u32 flags,
+				long *timeo)
 {
-	long timeo = sock_sndtimeo(sk, flags & MSG_QUIC_STREAM_DONTWAIT);
 	DEFINE_WAIT(wait);
 	int err = 0;
 
@@ -987,10 +987,10 @@ static int quic_wait_for_stream(struct sock *sk, s64 stream_id, u32 flags)
 			break;
 		}
 		if (signal_pending(current)) {
-			err = sock_intr_errno(timeo);
+			err = sock_intr_errno(*timeo);
 			break;
 		}
-		if (!timeo) {
+		if (!*timeo) {
 			err = -EAGAIN;
 			break;
 		}
@@ -999,7 +999,7 @@ static int quic_wait_for_stream(struct sock *sk, s64 stream_id, u32 flags)
 			break;
 
 		release_sock(sk);
-		timeo = schedule_timeout(timeo);
+		*timeo = schedule_timeout(*timeo);
 		lock_sock(sk);
 	}
 	finish_wait(sk_sleep(sk), &wait);
@@ -1012,8 +1012,10 @@ static int quic_wait_for_stream(struct sock *sk, s64 stream_id, u32 flags)
 static struct quic_stream *quic_sock_send_stream(struct sock *sk,
 						 struct quic_stream_info *sinfo)
 {
+	bool nonblock = sinfo->stream_flags & MSG_QUIC_STREAM_DONTWAIT;
 	struct quic_crypto *crypto = quic_crypto(sk, QUIC_CRYPTO_APP);
 	struct quic_stream_table *streams = quic_streams(sk);
+	long timeo = sock_sndtimeo(sk, nonblock);
 	bool auto_id = (sinfo->stream_id == -1);
 	bool is_serv = quic_is_serv(sk);
 	struct quic_stream *stream;
@@ -1044,7 +1046,7 @@ retry:
 	if (!quic_sock_stream_available(sk, sinfo->stream_id,
 					sinfo->stream_flags, GFP_KERNEL)) {
 		err = quic_wait_for_stream(sk, sinfo->stream_id,
-					   sinfo->stream_flags);
+					   sinfo->stream_flags, &timeo);
 		if (err)
 			return ERR_PTR(err);
 	}
@@ -1064,9 +1066,8 @@ out:
 }
 
 /* Wait until send buffer has enough space for sending. */
-static int quic_wait_for_send(struct sock *sk, u32 flags, int len)
+static int quic_wait_for_send(struct sock *sk, long *timeo, int len)
 {
-	long timeo = sock_sndtimeo(sk, flags & MSG_DONTWAIT);
 	DEFINE_WAIT(wait);
 	int err = 0;
 
@@ -1083,10 +1084,10 @@ static int quic_wait_for_send(struct sock *sk, u32 flags, int len)
 			break;
 		}
 		if (signal_pending(current)) {
-			err = sock_intr_errno(timeo);
+			err = sock_intr_errno(*timeo);
 			break;
 		}
-		if (!timeo) {
+		if (!*timeo) {
 			err = -EAGAIN;
 			break;
 		}
@@ -1094,7 +1095,7 @@ static int quic_wait_for_send(struct sock *sk, u32 flags, int len)
 			break;
 
 		release_sock(sk);
-		timeo = schedule_timeout(timeo);
+		*timeo = schedule_timeout(*timeo);
 		lock_sock(sk);
 	}
 	finish_wait(sk_sleep(sk), &wait);
@@ -1119,9 +1120,8 @@ static bool quic_sock_stream_writable(struct sock *sk,
 /* Wait until a QUIC stream is writable for sending data. */
 static int quic_wait_for_stream_send(struct sock *sk,
 				     struct quic_stream *stream,
-				     u32 flags, int len)
+				     u32 flags, long *timeo, int len)
 {
-	long timeo = sock_sndtimeo(sk, flags & MSG_DONTWAIT);
 	struct quic_stream_table *streams = quic_streams(sk);
 	s64 stream_id = stream->id;
 	DEFINE_WAIT(wait);
@@ -1140,10 +1140,10 @@ static int quic_wait_for_stream_send(struct sock *sk,
 			break;
 		}
 		if (signal_pending(current)) {
-			err = sock_intr_errno(timeo);
+			err = sock_intr_errno(*timeo);
 			break;
 		}
-		if (!timeo) {
+		if (!*timeo) {
 			err = -EAGAIN;
 			/* Return ENOSPC when the stream's own flow-control
 			 * quota is exhausted, so apps know switching streams
@@ -1158,7 +1158,7 @@ static int quic_wait_for_stream_send(struct sock *sk,
 			break;
 
 		release_sock(sk);
-		timeo = schedule_timeout(timeo);
+		*timeo = schedule_timeout(*timeo);
 		lock_sock(sk);
 
 		/* Re-fetch the stream after sleeping. It may have been closed,
@@ -1188,6 +1188,7 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 	u32 flags = msg->msg_flags;
 	struct quic_frame *frame;
 	gfp_t gfp = GFP_KERNEL;
+	long timeo;
 	u8 level;
 
 	lock_sock(sk);
@@ -1195,6 +1196,8 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 				&has_sinfo);
 	if (err)
 		goto err;
+
+	timeo = sock_sndtimeo(sk, msg->msg_flags & MSG_DONTWAIT);
 
 	delay = !!(flags & MSG_MORE); /* Determine if this is a delayed send. */
 	if (has_hinfo) { /* Handshake Messages Send Path. */
@@ -1235,7 +1238,7 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 					outq->force_delay = 0;
 					quic_outq_transmit(sk, gfp);
 				}
-				err = quic_wait_for_send(sk, flags, len);
+				err = quic_wait_for_send(sk, &timeo, len);
 				if (err) {
 					/* Return error only if nothing sent. */
 					if (!bytes)
@@ -1296,7 +1299,7 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 				outq->force_delay = 0;
 				quic_outq_transmit(sk, gfp);
 			}
-			err = quic_wait_for_send(sk, flags, len);
+			err = quic_wait_for_send(sk, &timeo, len);
 			if (err)
 				goto err;
 		}
@@ -1339,7 +1342,8 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 				outq->force_delay = 0;
 				quic_outq_transmit(sk, gfp);
 			}
-			err = quic_wait_for_stream_send(sk, stream, flags, len);
+			err = quic_wait_for_stream_send(sk, stream, flags,
+							&timeo, len);
 			if (err) {
 				/* Return -ENOSPC (flow control limit hit) only
 				 * if stream info cmsg was set; otherwise treat
