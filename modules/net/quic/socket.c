@@ -2207,19 +2207,17 @@ static int quic_param_check_and_copy(struct quic_transport_param *p,
 		param->max_stream_data_uni = p->max_stream_data_uni;
 	}
 	if (p->max_streams_bidi) {
-		if (p->max_streams_bidi > QUIC_MAX_STREAMS) {
-			if (!p->remote)
-				return -EINVAL;
-			p->max_streams_bidi = QUIC_MAX_STREAMS;
-		}
+		if (p->max_streams_bidi > QUIC_MAX_STREAMS_LIMIT)
+			return -EINVAL;
+		if (!p->remote && p->max_streams_bidi > QUIC_MAX_STREAMS)
+			return -EINVAL;
 		param->max_streams_bidi = p->max_streams_bidi;
 	}
 	if (p->max_streams_uni) {
-		if (p->max_streams_uni > QUIC_MAX_STREAMS) {
-			if (!p->remote)
-				return -EINVAL;
-			p->max_streams_uni = QUIC_MAX_STREAMS;
-		}
+		if (p->max_streams_uni > QUIC_MAX_STREAMS_LIMIT)
+			return -EINVAL;
+		if (!p->remote && p->max_streams_uni > QUIC_MAX_STREAMS)
+			return -EINVAL;
 		param->max_streams_uni = p->max_streams_uni;
 	}
 	if (p->disable_active_migration)

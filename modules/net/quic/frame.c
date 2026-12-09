@@ -1875,8 +1875,6 @@ out:
 	return (int)(frame->len - len);
 }
 
-#define QUIC_MAX_STREAMS_LIMIT	BIT_ULL(60)
-
 static int quic_frame_max_streams_uni_process(struct sock *sk,
 					      struct quic_frame *frame,
 					      u8 type, gfp_t gfp)
@@ -1903,9 +1901,6 @@ static int quic_frame_max_streams_uni_process(struct sock *sk,
 		return -EINVAL;
 	}
 
-	if (max > QUIC_MAX_STREAMS) /* Cap to avoid exhausting system memory. */
-		max = QUIC_MAX_STREAMS;
-
 	/* rfc9000#section-19.11:
 	 *
 	 * Loss or reordering can cause an endpoint to receive a MAX_STREAMS
@@ -1927,7 +1922,6 @@ static int quic_frame_max_streams_uni_process(struct sock *sk,
 			    sizeof(stream_id), gfp);
 
 	streams->send.max_uni_stream_id = stream_id;
-	streams->send.max_streams_uni = max;
 	/* Wake up processes blocked while attempting to open a stream. */
 	sk->sk_write_space(sk);
 out:
@@ -1955,9 +1949,6 @@ static int quic_frame_max_streams_bidi_process(struct sock *sk,
 		return -EINVAL;
 	}
 
-	if (max > QUIC_MAX_STREAMS)
-		max = QUIC_MAX_STREAMS;
-
 	stream_id = streams->send.max_bidi_stream_id;
 	if (max <= quic_stream_id_to_streams(stream_id))
 		goto out;
@@ -1970,7 +1961,6 @@ static int quic_frame_max_streams_bidi_process(struct sock *sk,
 			    sizeof(stream_id), gfp);
 
 	streams->send.max_bidi_stream_id = stream_id;
-	streams->send.max_streams_bidi = max;
 	sk->sk_write_space(sk);
 out:
 	return (int)(frame->len - len);
@@ -3408,11 +3398,6 @@ int quic_frame_parse_transport_params_ext(struct sock *sk,
 				return -EINVAL;
 			if (value > QUIC_MAX_STREAMS_LIMIT)
 				return -EINVAL;
-			/* Limit the number of bidirectional streams to avoid
-			 * exhausting system memory.
-			 */
-			if (value > QUIC_MAX_STREAMS)
-				value = QUIC_MAX_STREAMS;
 			params->max_streams_bidi = value;
 			break;
 		case QUIC_TRANSPORT_PARAM_INITIAL_MAX_STREAMS_UNI:
@@ -3420,11 +3405,6 @@ int quic_frame_parse_transport_params_ext(struct sock *sk,
 				return -EINVAL;
 			if (value > QUIC_MAX_STREAMS_LIMIT)
 				return -EINVAL;
-			/* Limit the number of unidirectional streams to avoid
-			 * exhausting system memory.
-			 */
-			if (value > QUIC_MAX_STREAMS)
-				value = QUIC_MAX_STREAMS;
 			params->max_streams_uni = value;
 			break;
 		case QUIC_TRANSPORT_PARAM_MAX_IDLE_TIMEOUT:

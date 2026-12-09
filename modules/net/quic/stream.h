@@ -11,6 +11,11 @@
 #define QUIC_DEF_STREAMS	100
 #define QUIC_MAX_STREAMS	4096ULL
 
+/* rfc9000#section-19.11: a stream limit cannot exceed 2^60, as larger stream
+ * IDs cannot be encoded.
+ */
+#define QUIC_MAX_STREAMS_LIMIT	BIT_ULL(60)
+
 /*
  * rfc9000#section-2.1:
  *

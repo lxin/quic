@@ -213,8 +213,7 @@ bool quic_stream_id_exceeds(struct quic_stream_table *streams, s64 stream_id,
 		stream_id -= streams->send.next_uni_stream_id;
 		nstreams = quic_stream_id_to_streams(stream_id);
 
-		return nstreams + streams->send.streams_uni >
-		       streams->send.max_streams_uni;
+		return nstreams + streams->send.streams_uni > QUIC_MAX_STREAMS;
 	}
 
 	if (stream_id > streams->send.max_bidi_stream_id)
@@ -222,8 +221,7 @@ bool quic_stream_id_exceeds(struct quic_stream_table *streams, s64 stream_id,
 	stream_id -= streams->send.next_bidi_stream_id;
 	nstreams = quic_stream_id_to_streams(stream_id);
 
-	return nstreams + streams->send.streams_bidi >
-	       streams->send.max_streams_bidi;
+	return nstreams + streams->send.streams_bidi > QUIC_MAX_STREAMS;
 }
 
 /* Get or create a send or recv stream by ID. Requires sock lock held. */
