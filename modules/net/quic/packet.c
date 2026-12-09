@@ -173,6 +173,7 @@ static bool quic_packet_version_compatible(u32 version, u32 chosen)
 int quic_packet_select_version(struct sock *sk, u32 *versions, u8 count)
 {
 	u32 version, preferred, original, chosen, best = 0;
+	struct quic_path_group *paths = quic_paths(sk);
 	u8 i, pref_found = 0, ch_found = 0;
 	int err = -EPROTONOSUPPORT;
 
@@ -240,7 +241,7 @@ int quic_packet_select_version(struct sock *sk, u32 *versions, u8 count)
 		return 0;
 
 	/* Change to selected best version. */
-	return quic_packet_version_change(sk, &quic_paths(sk)->orig_dcid, best);
+	return quic_packet_version_change(sk, quic_path_orig_dcid(paths), best);
 }
 
 /* Extracts a QUIC token from a buffer in the Client Initial packet. */
@@ -1528,6 +1529,7 @@ static int quic_packet_handshake_header_process(struct sock *sk,
 						struct sk_buff *skb, gfp_t gfp)
 {
 	u8 *p = (u8 *)quic_hshdr(skb), type = quic_hshdr(skb)->type;
+	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_packet *packet = quic_packet(sk);
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
 	bool is_serv = quic_is_serv(sk);
@@ -1562,7 +1564,7 @@ static int quic_packet_handshake_header_process(struct sock *sk,
 		if (quic_packet_deferred_schedule(skb))
 			return -EINPROGRESS;
 		/* Update crypto keys for the new negotiated version. */
-		err = quic_packet_version_change(sk, &quic_paths(sk)->orig_dcid,
+		err = quic_packet_version_change(sk, quic_path_orig_dcid(paths),
 						 version);
 		if (err)
 			return err;
