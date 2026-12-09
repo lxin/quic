@@ -1326,6 +1326,28 @@ int quic_outq_transmit_frame(struct sock *sk, u8 type, void *data, u8 path,
 	return 0;
 }
 
+/* Send RESET_STREAM and purge the stream's frames: rfc9000#section-3.3 forbids
+ * sending STREAM or STREAM_DATA_BLOCKED frames in the "Reset Sent" state.
+ */
+int quic_outq_transmit_reset_stream(struct sock *sk, struct quic_stream *stream,
+				    struct quic_errinfo *info, bool cork,
+				    gfp_t gfp)
+{
+	struct quic_outqueue *outq = quic_outq(sk);
+	struct quic_frame *frame;
+
+	frame = quic_frame_create(sk, QUIC_FRAME_RESET_STREAM, info, gfp);
+	if (IS_ERR(frame))
+		return PTR_ERR(frame);
+
+	stream->send.state = QUIC_STREAM_SEND_STATE_RESET_SENT;
+	quic_outq_list_purge(sk, &outq->transmitted_list, stream);
+	quic_outq_list_purge(sk, &outq->control_list, stream);
+	quic_outq_list_purge(sk, &outq->stream_list, stream);
+	quic_outq_ctrl_tail(sk, frame, cork, gfp);
+	return 0;
+}
+
 /* Send NEW_CONNECTION_ID frames.
  *
  * This function sends multiple NEW_CONNECTION_ID frames for any connection IDs
