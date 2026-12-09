@@ -2905,7 +2905,7 @@ static int quic_sock_get_session_ticket(struct sock *sk, u32 len,
 		crypto = quic_crypto(sk, QUIC_CRYPTO_APP);
 		if (!quic_is_establishing(sk) && !crypto->ticket_ready)
 			tlen = 0;
-		goto out;
+		goto copy;
 	}
 
 	if (quic_is_closed(sk))
@@ -2923,13 +2923,13 @@ static int quic_sock_get_session_ticket(struct sock *sk, u32 len,
 		err = quic_crypto_derive_secret(crypto, &a, sizeof(a),
 						"session_ticket", ticket, tlen);
 		if (err)
-			return err;
+			goto out;
 	}
 
-out:
+copy:
 	if (len < tlen) {
-		memzero_explicit(key, sizeof(key));
-		return -EINVAL;
+		err = -EINVAL;
+		goto out;
 	}
 	len = tlen;
 
@@ -2937,6 +2937,7 @@ out:
 	if (copy_to_sockptr(optlen, &len, sizeof(len)) ||
 	    copy_to_sockptr(optval, ticket, len))
 		err = -EFAULT;
+out:
 	memzero_explicit(key, sizeof(key));
 	return err;
 }
