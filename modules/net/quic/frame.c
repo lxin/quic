@@ -2043,8 +2043,7 @@ static int quic_frame_data_blocked_process(struct sock *sk,
 	 * DATA_BLOCKED frames can be used as input to tuning of flow control
 	 * algorithms.
 	 *
-	 * Similar to quic_inq_flow_control(), but MAX_DATA is sent
-	 * unconditionally.
+	 * Like quic_inq_flow_control() but without the window-growth threshold.
 	 */
 	window = inq->max_data;
 	if (sk_under_memory_pressure(sk))
