@@ -1825,6 +1825,19 @@ skip:
 			quic_outq_retransmit_mark(sk, cb->level, false);
 			quic_outq_update_loss_timer(sk);
 		}
+
+		/* rfc9000#section-7.2: Upon first receiving an Initial or Retry
+		 * packet from the server, the client uses the Source Connection
+		 * ID supplied by the server as the Destination Connection ID
+		 * for subsequent packets, including any 0-RTT packets.
+		 */
+		if (!is_serv && !paths->serv_scid) {
+			conn_id = quic_conn_id_active(quic_dest(sk));
+			quic_conn_id_update(conn_id, packet->scid.data,
+					    packet->scid.len);
+			paths->serv_scid = 1;
+		}
+
 		if (!packet->ack_eliciting)
 			goto next; /* No ACK-eliciting frame: skip ACK. */
 
@@ -1835,28 +1848,11 @@ skip:
 		 * msg can bundle the ACK.
 		 */
 		space->need_sack = 1; /* ACK needed for this packet space. */
-		if (cb->level != QUIC_CRYPTO_INITIAL) {
+		if (cb->level != QUIC_CRYPTO_INITIAL || !is_serv) {
 			ack_eliciting = true;
 			goto next;
 		}
 
-		if (!is_serv) {
-			ack_eliciting = true;
-			/* rfc9000#section-7.2
-			 *
-			 * After processing the first Initial packet, each
-			 * endpoint sets the Destination Connection ID field in
-			 * subsequent packets it sends to the value of the
-			 * Source Connection ID field that it received.
-			 *
-			 * (Server sets it when creating the accept socket in
-			 *  accept()).
-			 */
-			conn_id = quic_conn_id_active(quic_dest(sk));
-			quic_conn_id_update(conn_id, packet->scid.data,
-					    packet->scid.len);
-			goto next;
-		}
 		/* rfc9000#section-14.1:
 		 *
 		 * A server MUST discard an Initial packet that is carried in a
