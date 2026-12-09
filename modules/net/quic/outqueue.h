@@ -85,6 +85,9 @@ void quic_outq_update_path(struct sock *sk);
 
 int quic_outq_transmit_frame(struct sock *sk, u8 type, void *data, u8 path,
 			     bool cork, gfp_t gfp);
+int quic_outq_transmit_reset_stream(struct sock *sk, struct quic_stream *stream,
+				    struct quic_errinfo *info, bool cork,
+				    gfp_t gfp);
 int quic_outq_transmit_retire_conn_id(struct sock *sk, u64 prior, u8 path,
 				      bool cork, gfp_t gfp);
 int quic_outq_transmit_new_conn_id(struct sock *sk, u64 prior, u8 path,
