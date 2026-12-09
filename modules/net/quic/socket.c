@@ -425,26 +425,33 @@ static int quic_ioctl(struct sock *sk, int cmd, int *karg)
 
 	lock_sock(sk);
 
-	if (quic_is_listen(sk)) {
-		err = -EINVAL;
-		goto out;
-	}
-
 	switch (cmd) {
 	case SIOCINQ:
+		if (quic_is_listen(sk)) {
+			err = -EINVAL;
+			break;
+		}
 		*karg = quic_inq(sk)->unread_bytes;
 		break;
 	case SIOCOUTQ:
+		if (quic_is_listen(sk)) {
+			err = -EINVAL;
+			break;
+		}
 		*karg = quic_outq(sk)->unacked_bytes;
 		break;
 	case SIOCOUTQNSD:
+		if (quic_is_listen(sk)) {
+			err = -EINVAL;
+			break;
+		}
 		*karg = quic_outq(sk)->unsent_bytes;
 		break;
 	default:
 		err = -ENOIOCTLCMD;
 		break;
 	}
-out:
+
 	release_sock(sk);
 	return err;
 }
@@ -455,26 +462,33 @@ static int quic_ioctl(struct sock *sk, int cmd, unsigned long arg)
 
 	lock_sock(sk);
 
-	if (quic_is_listen(sk)) {
-		err = -EINVAL;
-		goto out;
-	}
-
 	switch (cmd) {
 	case SIOCINQ:
+		if (quic_is_listen(sk)) {
+			err = -EINVAL;
+			break;
+		}
 		err = put_user(quic_inq(sk)->unread_bytes, (int __user *)arg);
 		break;
 	case SIOCOUTQ:
+		if (quic_is_listen(sk)) {
+			err = -EINVAL;
+			break;
+		}
 		err = put_user(quic_outq(sk)->unacked_bytes, (int __user *)arg);
 		break;
 	case SIOCOUTQNSD:
+		if (quic_is_listen(sk)) {
+			err = -EINVAL;
+			break;
+		}
 		err = put_user(quic_outq(sk)->unsent_bytes, (int __user *)arg);
 		break;
 	default:
 		err = -ENOIOCTLCMD;
 		break;
 	}
-out:
+
 	release_sock(sk);
 	return err;
 }
