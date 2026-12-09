@@ -935,6 +935,10 @@ static int quic_packet_refuse_close_create_and_xmit(struct sock *sk,
 	/* Use path[1] for sending; path[0] remains for listening only. */
 	quic_path_set_saddr(paths, 1, &packet->daddr);
 	quic_path_set_daddr(paths, 1, &packet->saddr);
+	/* Clear routing cache: path[1] is reused for every refusal, so
+	 * quic_packet_config() will not do it.
+	 */
+	__sk_dst_reset(sk);
 
 	/* Reinstall Initial keys for encryption with the client's version. */
 	err = quic_packet_version_change(sk, active, packet->version);
