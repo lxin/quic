@@ -967,10 +967,11 @@ static bool quic_sock_stream_available(struct sock *sk, s64 stream_id,
 	return false;
 }
 
-/* Wait until the given stream ID becomes available for sending. */
-static int quic_wait_for_stream(struct sock *sk, s64 stream_id, u32 flags,
-				long *timeo)
+/* Wait until the requested send stream becomes available. */
+static int quic_wait_for_stream(struct sock *sk, struct quic_stream_info *sinfo,
+				bool auto_id, long *timeo)
 {
+	struct quic_stream_table *streams = quic_streams(sk);
 	DEFINE_WAIT(wait);
 	int err = 0;
 
@@ -994,8 +995,17 @@ static int quic_wait_for_stream(struct sock *sk, s64 stream_id, u32 flags,
 			err = -EAGAIN;
 			break;
 		}
-		if (quic_sock_stream_available(sk, stream_id, flags,
-					       GFP_ATOMIC))
+		/* Re-resolve an automatic ID each pass: another thread may
+		 * advance next_*_stream_id while we sleep, leaving it stale.
+		 */
+		if (auto_id) {
+			sinfo->stream_id = streams->send.next_bidi_stream_id;
+			if (sinfo->stream_flags & MSG_QUIC_STREAM_UNI)
+				sinfo->stream_id =
+					streams->send.next_uni_stream_id;
+		}
+		if (quic_sock_stream_available(sk, sinfo->stream_id,
+					       sinfo->stream_flags, GFP_ATOMIC))
 			break;
 
 		release_sock(sk);
@@ -1045,8 +1055,7 @@ retry:
 
 	if (!quic_sock_stream_available(sk, sinfo->stream_id,
 					sinfo->stream_flags, GFP_KERNEL)) {
-		err = quic_wait_for_stream(sk, sinfo->stream_id,
-					   sinfo->stream_flags, &timeo);
+		err = quic_wait_for_stream(sk, sinfo, auto_id, &timeo);
 		if (err)
 			return ERR_PTR(err);
 	}
