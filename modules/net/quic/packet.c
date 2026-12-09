@@ -922,6 +922,7 @@ static int quic_packet_stateless_reset_create_and_xmit(struct sock *sk, u32 len,
 static int quic_packet_refuse_close_create_and_xmit(struct sock *sk,
 						    u32 errcode)
 {
+	struct quic_crypto *crypto = quic_crypto(sk, QUIC_CRYPTO_INITIAL);
 	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_packet *packet = quic_packet(sk);
 	u8 level = QUIC_CRYPTO_INITIAL;
@@ -941,8 +942,9 @@ static int quic_packet_refuse_close_create_and_xmit(struct sock *sk,
 	 */
 	__sk_dst_reset(sk);
 
-	/* Reinstall Initial keys for encryption with the client's version. */
-	err = quic_packet_version_change(sk, active, packet->version);
+	/* Install Initial keys for encryption with the client's version. */
+	err = quic_crypto_initial_keys_install(crypto, active, packet->version,
+					       true);
 	if (err)
 		return err;
 	/* Set errcode used in CLOSE frame and Transmit it at Initial level. */
