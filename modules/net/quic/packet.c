@@ -1196,11 +1196,26 @@ static int quic_packet_listen_process(struct sock *sk, struct sk_buff *skb,
 	return 0;
 }
 
+static void quic_packet_local_close(struct sock *sk, u32 errcode, gfp_t gfp)
+{
+	struct quic_outqueue *outq = quic_outq(sk);
+	struct quic_connection_close c = {};
+
+	c.errcode = errcode;
+	outq->close_errcode = errcode;
+	outq->close_frame = 0;
+	kfree(outq->close_phrase);
+	outq->close_phrase = NULL;
+
+	quic_inq_event_recv(sk, QUIC_EVENT_CONNECTION_CLOSE, &c, sizeof(c),
+			    gfp);
+	quic_set_state(sk, QUIC_SS_CLOSED);
+}
+
 static int quic_packet_stateless_reset_process(struct sock *sk,
 					       struct sk_buff *skb, gfp_t gfp)
 {
 	struct quic_conn_id_set *id_set = quic_dest(sk);
-	struct quic_connection_close c = {};
 	u8 *token;
 
 	if (skb->len < QUIC_STATELESS_RESET_MIN_LEN)
@@ -1232,10 +1247,7 @@ static int quic_packet_stateless_reset_process(struct sock *sk,
 	 * that ends in that stateless reset token, the peer will immediately
 	 * end the connection.
 	 */
-	c.errcode = QUIC_TRANSPORT_ERROR_CRYPTO;
-	quic_inq_event_recv(sk, QUIC_EVENT_CONNECTION_CLOSE, &c, sizeof(c),
-			    gfp);
-	quic_set_state(sk, QUIC_SS_CLOSED);
+	quic_packet_local_close(sk, QUIC_TRANSPORT_ERROR_CRYPTO, gfp);
 	consume_skb(skb);
 	pr_debug("%s: peer reset\n", __func__);
 	return 0;
@@ -1409,13 +1421,9 @@ static int quic_packet_version_process(struct sock *sk, struct sk_buff *skb)
 		paths->version = 1;
 	} else {
 		/* rfc9368#section-2.1: no supported version, abort. */
-		struct quic_connection_close c = {
-			.errcode = QUIC_TRANSPORT_ERROR_VERSION_NEGOTIATION,
-		};
+		u32 errcode = QUIC_TRANSPORT_ERROR_VERSION_NEGOTIATION;
 
-		quic_inq_event_recv(sk, QUIC_EVENT_CONNECTION_CLOSE, &c,
-				    sizeof(c), GFP_KERNEL);
-		quic_set_state(sk, QUIC_SS_CLOSED);
+		quic_packet_local_close(sk, errcode, GFP_KERNEL);
 	}
 
 	consume_skb(skb);
@@ -2636,14 +2644,8 @@ static int quic_packet_number_check(struct sock *sk, gfp_t gfp)
 	 * close the connection without sending a CONNECTION_CLOSE frame or any
 	 * further packets.
 	 */
-	if (!quic_is_closed(sk)) {
-		struct quic_connection_close c = {};
-
-		/* Notify application that the connection is being closed. */
-		quic_inq_event_recv(sk, QUIC_EVENT_CONNECTION_CLOSE, &c,
-				    sizeof(c), gfp);
-		quic_set_state(sk, QUIC_SS_CLOSED);
-	}
+	if (!quic_is_closed(sk))
+		quic_packet_local_close(sk, QUIC_TRANSPORT_ERROR_INTERNAL, gfp);
 	return -EPIPE;
 }
 
@@ -2971,11 +2973,9 @@ static int quic_packet_xmit(struct sock *sk, struct sk_buff *skb, gfp_t gfp)
 	err = quic_crypto_encrypt(quic_crypto(sk, packet->level), skb, gfp);
 	if (err) {
 		if (err == -EKEYEXPIRED && !quic_is_closed(sk)) {
-			struct quic_connection_close c = {};
+			u32 errcode = QUIC_TRANSPORT_ERROR_AEAD_LIMIT_REACHED;
 
-			quic_inq_event_recv(sk, QUIC_EVENT_CONNECTION_CLOSE, &c,
-					    sizeof(c), gfp);
-			quic_set_state(sk, QUIC_SS_CLOSED);
+			quic_packet_local_close(sk, errcode, gfp);
 		}
 		if (err != -EINPROGRESS) {
 			QUIC_INC_STATS(net, QUIC_MIB_PKT_ENCDROP);
