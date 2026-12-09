@@ -330,7 +330,9 @@ static void quic_outq_transmit_old(struct sock *sk, u8 level, gfp_t gfp)
 	}
 }
 
-/* Sends all pending frames from outqueue. Returns number of packets sent. */
+/* Sends all pending frames from outqueue. Returns the number of ACK-eliciting
+ * packets sent.
+ */
 int quic_outq_transmit(struct sock *sk, gfp_t gfp)
 {
 	quic_outq_transmit_ctrl(sk, QUIC_CRYPTO_INITIAL, gfp);
