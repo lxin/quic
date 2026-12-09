@@ -17,7 +17,7 @@ enum {
 struct quic_inqueue {
 	struct list_head handshake_list; /* CRYPTO frames awaiting reassembly */
 	struct list_head stream_list;    /* STREAM frames awaiting reassembly */
-	struct list_head early_list;     /* 0-RTT STREAM frames reassembled */
+	struct list_head early_list;     /* 0-RTT STREAM and DATAGRAM frames */
 	struct list_head recv_list;      /* Frames ready for user delivery */
 
 	/* Flow Control */
