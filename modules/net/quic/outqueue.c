@@ -1090,6 +1090,7 @@ void quic_outq_retransmit_mark(struct sock *sk, u8 level, bool immediate)
 	struct quic_pnspace *space = quic_pnspace(sk, level);
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_cong *cong = quic_cong(sk);
+	s64 probe = quic_paths(sk)->pl.number;
 	struct quic_packet_sent *sent, *next;
 	s64 max = space->max_pn_acked_seen;
 	u64 delay = cong->loss_delay;
@@ -1135,10 +1136,14 @@ void quic_outq_retransmit_mark(struct sock *sk, u8 level, bool immediate)
 		/* Move frames from the lost packet back to the send queue. */
 		quic_outq_psent_retransmit_frames(sk, sent);
 
-		/* Call cong.on_packet_lost() and sync send window. */
-		quic_cong_on_packet_lost(cong, sent->sent_time, sent->len,
-					 sent->number);
-		quic_outq_sync_window(sk, cong->window);
+		/* Call cong.on_packet_lost() and sync send window, except for
+		 * a lost PMTU probe (rfc9000#section-14.4).
+		 */
+		if (sent->level || !probe || sent->number != probe) {
+			quic_cong_on_packet_lost(cong, sent->sent_time,
+						 sent->len, sent->number);
+			quic_outq_sync_window(sk, cong->window);
+		}
 
 		/* Reset persistent congestion tracking at ACKed packet gaps. */
 		if (sent->gap)
