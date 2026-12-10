@@ -1040,7 +1040,7 @@ retry:
 	}
 
 	stream = quic_stream_get(streams, sinfo->stream_id, sinfo->stream_flags,
-				 is_serv, true, sock_net(sk), gfp);
+				 is_serv, true, true, sock_net(sk), gfp);
 	if (!IS_ERR(stream))
 		goto out;
 	if (PTR_ERR(stream) != -EAGAIN)
@@ -1910,7 +1910,7 @@ static int quic_sock_stream_reset(struct sock *sk, void *kopt, u32 len)
 	quic_copy_common(&info, sizeof(info), kopt, len);
 
 	stream = quic_stream_get(streams, info.stream_id, 0, quic_is_serv(sk),
-				 true, sock_net(sk), gfp);
+				 true, true, sock_net(sk), gfp);
 	if (IS_ERR(stream))
 		return PTR_ERR(stream);
 
@@ -1945,7 +1945,7 @@ static int quic_sock_stream_stop_sending(struct sock *sk, void *kopt, u32 len)
 	quic_copy_common(&info, sizeof(info), kopt, len);
 
 	stream = quic_stream_get(streams, info.stream_id, 0, quic_is_serv(sk),
-				 false, sock_net(sk), gfp);
+				 false, false, sock_net(sk), gfp);
 	if (IS_ERR(stream))
 		return PTR_ERR(stream);
 

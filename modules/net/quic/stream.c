@@ -87,10 +87,10 @@ static void quic_stream_delete(struct quic_stream *stream)
 
 /* Create and register new streams for sending or receiving. */
 static struct quic_stream *quic_stream_create(struct quic_stream_table *streams,
-					      s64 max_stream_id, bool send,
-					      bool is_serv, struct net *net,
-					      gfp_t gfp)
+					      s64 max_stream_id, bool is_serv,
+					      struct net *net, gfp_t gfp)
 {
+	bool local = quic_stream_id_local(max_stream_id, is_serv);
 	struct quic_stream *pos, *stream = NULL;
 	struct quic_stream_limits *limits;
 	struct hlist_node *tmp;
@@ -99,7 +99,7 @@ static struct quic_stream *quic_stream_create(struct quic_stream_table *streams,
 	u32 count = 0;
 
 	gfp |= __GFP_ACCOUNT;
-	limits = send ? &streams->send : &streams->recv;
+	limits = local ? &streams->send : &streams->recv;
 	stream_id = limits->next_bidi_stream_id;
 	if (quic_stream_id_uni(max_stream_id))
 		stream_id = limits->next_uni_stream_id;
@@ -115,7 +115,7 @@ static struct quic_stream *quic_stream_create(struct quic_stream_table *streams,
 
 		stream->id = stream_id;
 		if (quic_stream_id_uni(stream_id)) {
-			if (send) {
+			if (local) {
 				stream->send.max_bytes =
 					limits->max_stream_data_uni;
 			} else {
@@ -130,7 +130,7 @@ static struct quic_stream *quic_stream_create(struct quic_stream_table *streams,
 			continue;
 		}
 
-		if (quic_stream_id_local(stream_id, is_serv)) {
+		if (local) {
 			stream->send.max_bytes =
 				streams->send.max_stream_data_bidi_remote;
 			stream->recv.max_bytes =
@@ -188,13 +188,15 @@ static bool quic_stream_id_closed(struct quic_stream_table *streams,
 	return stream_id < limits->next_bidi_stream_id;
 }
 
-/* Check if a stream ID would exceed local (recv) or peer (send) limits. */
+/* Check if a stream ID would exceed the peer-granted send limit (locally
+ * initiated stream) or the advertised recv limit.
+ */
 bool quic_stream_id_exceeds(struct quic_stream_table *streams, s64 stream_id,
-			    bool send)
+			    bool local)
 {
 	u64 nstreams;
 
-	if (!send) {
+	if (!local) {
 		/* recv.max_uni/bidi_stream_id is updated in
 		 * quic_stream_max_streams_update() already based on
 		 * next_uni/bidi_stream_id, max_streams_uni/bidi, and
@@ -227,7 +229,8 @@ bool quic_stream_id_exceeds(struct quic_stream_table *streams, s64 stream_id,
 /* Get or create a send or recv stream by ID. Requires sock lock held. */
 struct quic_stream *quic_stream_get(struct quic_stream_table *streams,
 				    s64 stream_id, u32 flags, bool is_serv,
-				    bool send, struct net *net, gfp_t gfp)
+				    bool send, bool local, struct net *net,
+				    gfp_t gfp)
 {
 	struct quic_stream *stream;
 
@@ -241,18 +244,17 @@ struct quic_stream *quic_stream_get(struct quic_stream_table *streams,
 	if (quic_stream_id_closed(streams, stream_id, is_serv))
 		return ERR_PTR(-ENOSTR);
 
-	/* Cannot create if the other side must initiate this stream. */
-	if (send != quic_stream_id_local(stream_id, is_serv))
-		return ERR_PTR(-EINVAL);
-
 	if (!(flags & MSG_QUIC_STREAM_NEW))
 		return ERR_PTR(-EINVAL);
 
-	if (quic_stream_id_exceeds(streams, stream_id, send))
+	/* Cannot create if the other side must initiate this stream. */
+	if (local != quic_stream_id_local(stream_id, is_serv))
+		return ERR_PTR(-EINVAL);
+
+	if (quic_stream_id_exceeds(streams, stream_id, local))
 		return ERR_PTR(-EAGAIN);
 
-	stream = quic_stream_create(streams, stream_id, send, is_serv, net,
-				    gfp);
+	stream = quic_stream_create(streams, stream_id, is_serv, net, gfp);
 	if (!stream)
 		return ERR_PTR(-ENOMEM);
 
@@ -270,9 +272,11 @@ struct quic_stream *quic_stream_get(struct quic_stream_table *streams,
 void quic_stream_put(struct quic_stream_table *streams,
 		     struct quic_stream *stream, bool is_serv, bool send)
 {
+	bool local = quic_stream_id_local(stream->id, is_serv);
+
 	if (quic_stream_id_uni(stream->id)) {
 		/* For uni streams, decrement uni count and delete stream. */
-		if (send) {
+		if (local) {
 			streams->send.streams_uni--;
 			quic_stream_delete(stream);
 			return;
@@ -294,7 +298,7 @@ void quic_stream_put(struct quic_stream_table *streams,
 		    stream->send.state != QUIC_STREAM_SEND_STATE_RESET_RECVD)
 			return;
 	}
-	if (quic_stream_id_local(stream->id, is_serv)) {
+	if (local) {
 		/* Local-initiated stream: decrement send.bidi count. */
 		streams->send.streams_bidi--;
 	} else {
