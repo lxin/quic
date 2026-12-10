@@ -792,6 +792,15 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level, s64 largest,
 		if (sent->number < smallest)
 			break;
 
+		outq->inflight -= sent->len;
+		space->inflight -= sent->len;
+		/* Process the frames contained in the acknowledged packet. */
+		quic_outq_psent_sack_frames(sk, sent, gfp);
+
+		/* Packets of a discarded space are not acknowledged. */
+		if (largest == QUIC_PN_MAX)
+			goto free;
+
 		/* rfc9000#section-13.4.2:
 		 *
 		 * To perform ECN validation for a new path:
@@ -804,11 +813,6 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level, s64 largest,
 			INET_ECN_xmit(sk);
 			quic_pnspace_inc_ecn_acked(space, sent->ecn);
 		}
-
-		outq->inflight -= sent->len;
-		space->inflight -= sent->len;
-		/* Process the frames contained in the acknowledged packet. */
-		quic_outq_psent_sack_frames(sk, sent, gfp);
 
 		if (sent->number == ack_largest) {
 			/* Update RTT if largest acknowledged is newly ACKed. */
@@ -833,6 +837,7 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level, s64 largest,
 			prev->gap = 1;
 
 		acked += sent->len;
+free:
 		list_del(&sent->list);
 		kfree(sent);
 	}
@@ -844,6 +849,27 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level, s64 largest,
 		outq->pto_count = 0;
 
 	quic_cong_pace_update(cong, READ_ONCE(sk->sk_max_pacing_rate));
+}
+
+/* rfc9002#section-a.11: OnPacketNumberSpaceDiscarded()
+ *
+ * Discard the Initial or Handshake packet number space: drop the space's keys,
+ * remove its still-outstanding packets from bytes in flight (without treating
+ * them as acknowledged), reset the space's loss detection state, and re-arm the
+ * loss detection timer.
+ */
+void quic_outq_space_discard(struct sock *sk, u8 level, gfp_t gfp)
+{
+	struct quic_pnspace *space = quic_pnspace(sk, level);
+	struct quic_outqueue *outq = quic_outq(sk);
+
+	quic_outq_transmitted_sack(sk, level, QUIC_PN_MAX, 0, -1, 0, NULL, gfp);
+	quic_crypto_discard(quic_crypto(sk, level));
+
+	outq->pto_count = 0;
+	space->loss_time = 0;
+	space->last_sent_time = 0;
+	quic_outq_update_loss_timer(sk);
 }
 
 /* rfc9002#section-a.8: GetLossTimeAndSpace()
