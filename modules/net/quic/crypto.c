@@ -616,6 +616,8 @@ int quic_crypto_encrypt(struct quic_crypto *crypto, struct sk_buff *skb,
 	if (crypto->tx_count[cb->key_phase] >= crypto->cipher->txlimit)
 		return -EKEYEXPIRED;
 	crypto->tx_count[cb->key_phase]++;
+	if (crypto->key_unacked && crypto->key_send_pn == U64_MAX)
+		crypto->key_send_pn = cb->number;
 	err = quic_crypto_payload_protect(crypto, skb, true, gfp);
 	if (err)
 		return err;
@@ -730,6 +732,17 @@ out:
 		crypto->key_pending = 1;
 		crypto->key_derived = 0;
 		crypto->key_phase = !crypto->key_phase;
+		crypto->key_phase_pn = U64_MAX;
+		crypto->key_send_pn = U64_MAX;
+		crypto->key_unacked = 1;
+	}
+	/* rfc9001#section-6.4: old keys used after newer keys. */
+	if (cb->key_phase == crypto->key_phase) {
+		if (cb->number < crypto->key_phase_pn)
+			crypto->key_phase_pn = cb->number;
+	} else if (cb->number > crypto->key_phase_pn) {
+		cb->errcode = QUIC_TRANSPORT_ERROR_KEY_UPDATE;
+		return -EINVAL;
 	}
 	/* rfc9001#section-6.1:
 	 *
