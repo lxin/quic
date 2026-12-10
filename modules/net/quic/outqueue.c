@@ -797,10 +797,6 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level, s64 largest,
 		/* Process the frames contained in the acknowledged packet. */
 		quic_outq_psent_sack_frames(sk, sent, gfp);
 
-		/* Packets of a discarded space are not acknowledged. */
-		if (largest == QUIC_PN_MAX)
-			goto free;
-
 		/* rfc9000#section-13.4.2:
 		 *
 		 * To perform ECN validation for a new path:
@@ -837,7 +833,6 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level, s64 largest,
 			prev->gap = 1;
 
 		acked += sent->len;
-free:
 		list_del(&sent->list);
 		kfree(sent);
 	}
@@ -849,6 +844,26 @@ free:
 		outq->pto_count = 0;
 
 	quic_cong_pace_update(cong, READ_ONCE(sk->sk_max_pacing_rate));
+}
+
+static void quic_outq_psent_list_purge(struct sock *sk, u8 level, gfp_t gfp)
+{
+	struct quic_outqueue *outq = quic_outq(sk);
+	struct quic_packet_sent *sent, *next;
+	struct quic_pnspace *space;
+
+	list_for_each_entry_safe(sent, next, &outq->packet_sent_list, list) {
+		if (level != QUIC_CRYPTO_MAX && level != sent->level)
+			continue;
+
+		space = quic_pnspace(sk, sent->level);
+		space->inflight -= sent->len;
+		outq->inflight -= sent->len;
+		quic_outq_psent_sack_frames(sk, sent, gfp);
+
+		list_del(&sent->list);
+		kfree(sent);
+	}
 }
 
 /* rfc9002#section-a.11: OnPacketNumberSpaceDiscarded()
@@ -863,7 +878,7 @@ void quic_outq_space_discard(struct sock *sk, u8 level, gfp_t gfp)
 	struct quic_pnspace *space = quic_pnspace(sk, level);
 	struct quic_outqueue *outq = quic_outq(sk);
 
-	quic_outq_transmitted_sack(sk, level, QUIC_PN_MAX, 0, -1, 0, NULL, gfp);
+	quic_outq_psent_list_purge(sk, level, gfp);
 	quic_crypto_discard(quic_crypto(sk, level));
 
 	outq->pto_count = 0;
@@ -1506,17 +1521,6 @@ void quic_outq_init(struct sock *sk)
 	INIT_LIST_HEAD(&outq->packet_sent_list);
 }
 
-static void quic_outq_psent_list_purge(struct sock *sk, struct list_head *head)
-{
-	struct quic_packet_sent *sent, *next;
-
-	list_for_each_entry_safe(sent, next, head, list) {
-		quic_outq_psent_sack_frames(sk, sent, GFP_KERNEL);
-		list_del(&sent->list);
-		kfree(sent);
-	}
-}
-
 /* Purge frames from an outq list: only those for a given stream, or all if
  * stream is NULL.
  */
@@ -1563,7 +1567,7 @@ void quic_outq_free(struct sock *sk)
 {
 	struct quic_outqueue *outq = quic_outq(sk);
 
-	quic_outq_psent_list_purge(sk, &outq->packet_sent_list);
+	quic_outq_psent_list_purge(sk, QUIC_CRYPTO_MAX, GFP_KERNEL);
 	quic_outq_list_purge(sk, &outq->transmitted_list, NULL);
 	quic_outq_list_purge(sk, &outq->datagram_list, NULL);
 	quic_outq_list_purge(sk, &outq->control_list, NULL);
