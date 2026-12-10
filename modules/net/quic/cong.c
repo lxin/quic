@@ -556,8 +556,9 @@ void quic_cong_rtt_update(struct quic_cong *cong, u64 time, u32 ack_delay)
 	if (ack_delay > cong->max_ack_delay * 2)
 		return;
 
+	/* latest_rtt, smoothed_rtt and min_rtt are u32 microseconds. */
 	raw_rtt = cong->time - time;
-	if (raw_rtt > ack_delay + QUIC_RTT_MAX)
+	if (raw_rtt > QUIC_RTT_MAX)
 		return;
 
 	/* rfc9002#section-5.1:

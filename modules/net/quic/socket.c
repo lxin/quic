@@ -2261,8 +2261,7 @@ static int quic_config_check_and_copy(struct quic_config *c,
 		config->version = c->version;
 
 	if (c->initial_smoothed_rtt) {
-		if (c->initial_smoothed_rtt < QUIC_RTT_MIN ||
-		    c->initial_smoothed_rtt > QUIC_RTT_MAX)
+		if (c->initial_smoothed_rtt < QUIC_RTT_MIN)
 			return -EINVAL;
 		config->initial_smoothed_rtt = c->initial_smoothed_rtt;
 	}
