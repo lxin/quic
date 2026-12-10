@@ -438,7 +438,7 @@ static void quic_crypto_test1(struct kunit *test)
 			      QUIC_TAG_LEN);
 
 	ret = quic_crypto_verify_token(&crypto, &addr, sizeof(addr), &tmpid,
-				       token, tokenlen);
+				       token, tokenlen, QUIC_RTT_INIT);
 	KUNIT_EXPECT_EQ(test, ret, 0);
 	KUNIT_EXPECT_EQ(test, tmpid.len, conn_id.len);
 	KUNIT_EXPECT_EQ(test, memcmp(tmpid.data, conn_id.data, tmpid.len), 0);

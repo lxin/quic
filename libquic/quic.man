@@ -1082,6 +1082,8 @@ Congestion control algorithm. Options may include:
 .IP "validate_peer_address"
 Server-side only. If enabled, the server will send a retry packet to the client
 upon receiving the first handshake request to validate the client's IP address.
+The retry token is valid for 3 seconds, or for 9 times initial_smoothed_rtt if
+that is longer.
 Options include:
 .RS 8
 .IP \[bu] 4

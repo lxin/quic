@@ -16,6 +16,7 @@
 #define QUIC_TOKEN_FLAG_REGULAR		0
 #define QUIC_TOKEN_FLAG_RETRY		1
 #define QUIC_TOKEN_TIMEOUT_RETRY	3000000
+#define QUIC_TOKEN_RETRY_RTTS		9 /* Retry timeout in initial RTTs */
 #define QUIC_TOKEN_TIMEOUT_REGULAR	600000000
 
 struct quic_cipher {
@@ -109,6 +110,6 @@ int quic_crypto_get_retry_tag(struct quic_crypto *crypto, struct sk_buff *skb,
 			      struct quic_conn_id *odcid, u32 version, u8 *tag);
 int quic_crypto_verify_token(struct quic_crypto *crypto, void *addr,
 			     u32 addrlen, struct quic_conn_id *conn_id,
-			     u8 *token, u32 len);
+			     u8 *token, u32 len, u32 srtt);
 
 void quic_crypto_free(struct quic_crypto *crypto);
