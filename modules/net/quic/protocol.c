@@ -301,7 +301,7 @@ static int quic_conns_seq_show(struct seq_file *seq, void *v)
 	seq_printf(seq, "%u\t%u\t%u\t%u\t%u\t%u\t%u\t", outq->window,
 		   quic_packet_mss(quic_packet(sk)), outq->inflight,
 		   READ_ONCE(sk->sk_wmem_queued), sk_rmem_alloc_get(sk),
-		   sk->sk_sndbuf, sk->sk_rcvbuf);
+		   READ_ONCE(sk->sk_sndbuf), READ_ONCE(sk->sk_rcvbuf));
 
 	uid = from_kuid_munged(seq_user_ns(seq), sock_net_uid(net, sk));
 	seq_printf(seq, "%u\t%llu\n", uid, (u64)sock_i_ino(sk));
