@@ -1244,8 +1244,9 @@ EXPORT_SYMBOL_GPL(quic_crypto_generate_token);
 /* Validate a Retry or address validation token.
  *
  * Decrypts and authenticates the token, checks the client address and validates
- * the timestamp against the timeout selected by the token flag. For a Retry
- * token, extracts the original destination connection ID.
+ * the timestamp against the timeout selected by the token flag. The timeout of
+ * a Retry token follows @srtt, the initial RTT of the listening socket. For a
+ * Retry token, extracts the original destination connection ID.
  *
  * Token: [flag(1) | counter(8) | encrypted(ts | addr | conn_id) | tag(16)]
  *
@@ -1253,10 +1254,9 @@ EXPORT_SYMBOL_GPL(quic_crypto_generate_token);
  */
 int quic_crypto_verify_token(struct quic_crypto *crypto, void *addr,
 			     u32 addrlen, struct quic_conn_id *conn_id,
-			     u8 *token, u32 len)
+			     u8 *token, u32 len, u32 srtt)
 {
-	s64 timeout = QUIC_TOKEN_TIMEOUT_RETRY;
-	u64 t, ts = quic_ktime_get_us();
+	u64 t, ts = quic_ktime_get_us(), timeout;
 	u8 *token_buf, *p, flag;
 	u32 tslen = sizeof(ts);
 	int err;
@@ -1281,6 +1281,14 @@ int quic_crypto_verify_token(struct quic_crypto *crypto, void *addr,
 	p += sizeof(u64);
 	len -= sizeof(u64);
 
+	/* The client returns a Retry token one RTT after it was sent, and
+	 * again each time it retransmits its Initial packet. Scale the
+	 * lifetime of the token with the initial RTT, which is set to match
+	 * the RTT of the path: QUIC_TOKEN_TIMEOUT_RETRY is
+	 * QUIC_TOKEN_RETRY_RTTS times the default initial RTT.
+	 */
+	timeout = max_t(u64, (u64)srtt * QUIC_TOKEN_RETRY_RTTS,
+			QUIC_TOKEN_TIMEOUT_RETRY);
 	if (flag == QUIC_TOKEN_FLAG_REGULAR)
 		timeout = QUIC_TOKEN_TIMEOUT_REGULAR;
 
