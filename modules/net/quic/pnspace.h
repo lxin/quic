@@ -120,6 +120,12 @@ static inline void quic_pnspace_inc_ecn_acked(struct quic_pnspace *space,
 	space->ecn_count[QUIC_ECN_ACKED][ecn - 1]++;
 }
 
+static inline bool quic_pnspace_has_ecn_acked(struct quic_pnspace *space)
+{
+	return space->ecn_count[QUIC_ECN_ACKED][QUIC_ECN_ECT0] ||
+	       space->ecn_count[QUIC_ECN_ACKED][QUIC_ECN_ECT1];
+}
+
 static inline void quic_pnspace_reset_ecn_acked(struct quic_pnspace *space)
 {
 	space->ecn_count[QUIC_ECN_ACKED][QUIC_ECN_ECT0] = 0;

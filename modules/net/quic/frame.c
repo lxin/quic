@@ -1290,8 +1290,15 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 					   (s64)smallest, -1, 0, NULL, gfp);
 	}
 
-	if (type != QUIC_FRAME_ACK_ECN)
+	if (type != QUIC_FRAME_ACK_ECN) {
+		/* ECN-marked packets acknowledged without ECN counts; skip
+		 * reordered ACKs as below.
+		 */
+		if (space->max_pn_acked_seen > max_pn_acked &&
+		    quic_pnspace_has_ecn_acked(space))
+			quic_outq_reset_ecn(sk, true);
 		goto out;
+	}
 
 	/* rfc9000#section-13.4.2.1:
 	 *
@@ -1302,7 +1309,7 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 	 */
 	if (space->max_pn_acked_seen > max_pn_acked &&
 	    !quic_pnspace_validate_ecn(space, ecn_count)) {
-		INET_ECN_dontxmit(sk);
+		quic_outq_reset_ecn(sk, true);
 		goto out;
 	}
 	if (quic_pnspace_set_ecn_peer(space, ecn_count)) {

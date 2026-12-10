@@ -1247,12 +1247,26 @@ out:
 	quic_outq_update_loss_timer(sk);
 }
 
+/* Clear the ECN marks of the packets in flight and stop sending ECT.  On a
+ * failed validation (rfc9000#section-13.4.2.2), also stop probing so that a
+ * late ACK of a probe cannot enable ECN again; otherwise, e.g. on a new path,
+ * restart the probes.
+ */
+void quic_outq_reset_ecn(struct sock *sk, bool fail)
+{
+	struct quic_packet_sent *sent;
+
+	list_for_each_entry(sent, &quic_outq(sk)->packet_sent_list, list)
+		sent->ecn = 0;
+	quic_paths(sk)->ecn_probes = fail ? U8_MAX : 0;
+	INET_ECN_dontxmit(sk);
+}
+
 /* Initiate probing of an alternative QUIC path to support path migration. */
 int quic_outq_probe_path_alt(struct sock *sk, bool cork, gfp_t gfp)
 {
 	struct quic_conn_id_set *id_set = quic_dest(sk);
 	struct quic_path_group *paths = quic_paths(sk);
-	struct quic_packet_sent *sent;
 	u64 number, timeout;
 	int err;
 
@@ -1282,10 +1296,7 @@ int quic_outq_probe_path_alt(struct sock *sk, bool cork, gfp_t gfp)
 	/* Reset ECN state when switching/probing a new path to avoid cross-path
 	 * mixing.
 	 */
-	list_for_each_entry(sent, &quic_outq(sk)->packet_sent_list, list)
-		sent->ecn = 0;
-	paths->ecn_probes = 0;
-	INET_ECN_dontxmit(sk);
+	quic_outq_reset_ecn(sk, false);
 	/* Send PATH_CHALLENGE frame on the new path and reset path timer. */
 	quic_outq_transmit_frame(sk, QUIC_FRAME_PATH_CHALLENGE, NULL, 1, cork,
 				 gfp);

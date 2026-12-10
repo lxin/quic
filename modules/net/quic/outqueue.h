@@ -105,6 +105,7 @@ void quic_outq_transmitted_tail(struct sock *sk, struct quic_frame *frame);
 void quic_outq_retransmit_mark(struct sock *sk, u8 level, bool immediate);
 void quic_outq_retransmit_list(struct sock *sk, struct list_head *head);
 void quic_outq_update_loss_timer(struct sock *sk);
+void quic_outq_reset_ecn(struct sock *sk, bool fail);
 
 void quic_outq_list_purge(struct sock *sk, struct list_head *head,
 			  struct quic_stream *stream);
