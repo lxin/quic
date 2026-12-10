@@ -1817,11 +1817,9 @@ static int quic_packet_handshake_process(struct sock *sk, struct sk_buff *skb,
 			 */
 			if (quic_is_serv(sk) || packet->has_sack)
 				paths->validated = 1;
-			quic_outq_transmitted_sack(sk, QUIC_CRYPTO_INITIAL,
-						   QUIC_PN_MAX, 0, -1, 0, NULL,
-						   gfp);
-			quic_crypto_discard(quic_crypto(sk,
-							QUIC_CRYPTO_INITIAL));
+			if (quic_crypto(sk, QUIC_CRYPTO_INITIAL)->recv_ready)
+				quic_outq_space_discard(sk, QUIC_CRYPTO_INITIAL,
+							gfp);
 		}
 
 skip:
