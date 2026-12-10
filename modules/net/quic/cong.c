@@ -420,7 +420,7 @@ static bool quic_cong_check_persistent_congestion(struct quic_cong *cong,
 	 *      kPersistentCongestionThreshold
 	 */
 	ssthresh = cong->smoothed_rtt +
-		   max(4 * cong->rttvar, QUIC_KGRANULARITY);
+		   max_t(u64, 4 * (u64)cong->rttvar, QUIC_KGRANULARITY);
 	ssthresh = (ssthresh + cong->max_ack_delay) *
 		   QUIC_KPERSISTENT_CONGESTION_THRESHOLD;
 
@@ -473,7 +473,7 @@ EXPORT_SYMBOL_GPL(quic_cong_on_process_ecn);
 /* Update Probe Timeout (PTO) and loss detection delay based on RTT stats. */
 static void quic_cong_pto_update(struct quic_cong *cong)
 {
-	u32 loss_delay;
+	u64 loss_delay;
 
 	/* rfc9002#section-6.2.1:
 	 *   PTO = smoothed_rtt + max(4*rttvar, kGranularity) + max_ack_delay
@@ -482,16 +482,16 @@ static void quic_cong_pto_update(struct quic_cong *cong)
 	 * is added when calculating the PTO for the App packet number space.
 	 */
 	cong->pto = cong->smoothed_rtt +
-		    max(4 * cong->rttvar, QUIC_KGRANULARITY);
+		    max_t(u64, 4 * (u64)cong->rttvar, QUIC_KGRANULARITY);
 
 	/* rfc9002#section-6.1.2:
 	 *   max(kTimeThreshold * max(smoothed_rtt, latest_rtt), kGranularity)
 	 */
-	loss_delay = QUIC_KTIME_THRESHOLD(max(cong->smoothed_rtt,
-					      cong->latest_rtt));
-	cong->loss_delay = max(loss_delay, QUIC_KGRANULARITY);
+	loss_delay = QUIC_KTIME_THRESHOLD((u64)max(cong->smoothed_rtt,
+						   cong->latest_rtt));
+	cong->loss_delay = max_t(u64, loss_delay, QUIC_KGRANULARITY);
 
-	pr_debug("%s: update pto: %u\n", __func__, cong->pto);
+	pr_debug("%s: update pto: %llu\n", __func__, cong->pto);
 }
 
 /* Update pacing timestamp after sending 'bytes' bytes.
@@ -593,10 +593,10 @@ void quic_cong_rtt_update(struct quic_cong *cong, u64 time, u32 ack_delay)
 	 *   rttvar = 3/4 * rttvar + 1/4 * rttvar_sample
 	 */
 	adjusted_rtt = cong->latest_rtt;
-	if (cong->latest_rtt >= cong->min_rtt + ack_delay)
+	if (cong->latest_rtt >= (u64)cong->min_rtt + ack_delay)
 		adjusted_rtt = cong->latest_rtt - ack_delay;
 
-	cong->smoothed_rtt = (cong->smoothed_rtt * 7 + adjusted_rtt) / 8;
+	cong->smoothed_rtt = ((u64)cong->smoothed_rtt * 7 + adjusted_rtt) / 8;
 #ifdef abs_diff
 	rttvar_sample = abs_diff(cong->smoothed_rtt, adjusted_rtt);
 #else
@@ -604,7 +604,7 @@ void quic_cong_rtt_update(struct quic_cong *cong, u64 time, u32 ack_delay)
 			cong->smoothed_rtt - adjusted_rtt :
 			adjusted_rtt - cong->smoothed_rtt;
 #endif
-	cong->rttvar = (cong->rttvar * 3 + rttvar_sample) / 4;
+	cong->rttvar = ((u64)cong->rttvar * 3 + rttvar_sample) / 4;
 out:
 	quic_cong_pto_update(cong);
 
