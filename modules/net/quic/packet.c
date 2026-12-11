@@ -2846,6 +2846,15 @@ int quic_packet_config(struct sock *sk, u8 level, u8 path)
 	return quic_packet_route(sk);
 }
 
+int quic_packet_update(struct sock *sk, u8 level, bool force)
+{
+	struct quic_packet *packet = quic_packet(sk);
+
+	if (!force && packet->level == level && !packet->path)
+		return 0;
+	return quic_packet_config(sk, level, 0);
+}
+
 static int quic_packet_xmit(struct sock *sk, struct sk_buff *skb, gfp_t gfp);
 
 void quic_packet_flush_txq(struct sock *sk)
