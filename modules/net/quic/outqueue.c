@@ -1418,6 +1418,17 @@ void quic_outq_update_path(struct sock *sk)
 		pos->path = 0;
 }
 
+/* Find a queued control frame of the given type and path, or NULL. */
+struct quic_frame *quic_outq_control_find(struct sock *sk, u8 type, u8 path)
+{
+	struct quic_frame *pos;
+
+	list_for_each_entry(pos, &quic_outq(sk)->control_list, list)
+		if (pos->type == type && pos->path == path)
+			return pos;
+	return NULL;
+}
+
 /* Create and queue a QUIC control frame for transmission.
  *
  * This function creates a new quic_frame with the given type and data, sets

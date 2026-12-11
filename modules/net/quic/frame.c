@@ -1599,7 +1599,6 @@ static int quic_frame_path_challenge_process(struct sock *sk,
 					     struct quic_frame *frame, u8 type,
 					     gfp_t gfp)
 {
-	struct quic_outqueue *outq = quic_outq(sk);
 	u8 entropy[QUIC_PATH_ENTROPY_LEN];
 	struct quic_frame *pos;
 	u32 len = frame->len;
@@ -1615,12 +1614,10 @@ static int quic_frame_path_challenge_process(struct sock *sk,
 	memcpy(entropy, frame->data, QUIC_PATH_ENTROPY_LEN);
 
 	/* Keep at most one unsent PATH_RESPONSE per path. */
-	list_for_each_entry(pos, &outq->control_list, list) {
-		if (pos->type == QUIC_FRAME_PATH_RESPONSE &&
-		    pos->path == frame->path) {
-			memcpy(pos->data + 1, entropy, QUIC_PATH_ENTROPY_LEN);
-			goto out;
-		}
+	pos = quic_outq_control_find(sk, QUIC_FRAME_PATH_RESPONSE, frame->path);
+	if (pos) {
+		memcpy(pos->data + 1, entropy, QUIC_PATH_ENTROPY_LEN);
+		goto out;
 	}
 
 	err = quic_outq_transmit_frame(sk, QUIC_FRAME_PATH_RESPONSE, entropy,
