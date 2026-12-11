@@ -1562,10 +1562,7 @@ static int quic_frame_handshake_done_process(struct sock *sk,
 
 	/* Handshake is complete and clean up transmitted handshake packets. */
 	paths->validated = 1;
-	quic_outq_transmitted_sack(sk, QUIC_CRYPTO_HANDSHAKE, QUIC_PN_MAX, 0,
-				   -1, 0, NULL, gfp);
-	quic_crypto_discard(quic_crypto(sk, QUIC_CRYPTO_HANDSHAKE));
-	quic_outq_update_loss_timer(sk);
+	quic_outq_space_discard(sk, QUIC_CRYPTO_HANDSHAKE, gfp);
 
 	if (paths->pref_addr) {
 		/* Initiate probing on the new path to validate it (e.g., send
@@ -2213,10 +2210,6 @@ static int quic_frame_path_response_process(struct sock *sk,
 	memcpy(entropy, frame->data, QUIC_PATH_ENTROPY_LEN);
 	if (crypto_memneq(paths->entropy, entropy, QUIC_PATH_ENTROPY_LEN))
 		goto out;
-
-	/* Peer App key ready; clean transmitted handshake packets. */
-	quic_outq_transmitted_sack(sk, QUIC_CRYPTO_HANDSHAKE, QUIC_PN_MAX, 0,
-				   -1, 0, NULL, gfp);
 
 	if (!quic_path_alt_state(paths, QUIC_PATH_ALT_PROBING))
 		goto out;

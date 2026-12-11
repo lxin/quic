@@ -473,6 +473,10 @@ out:
 	quic_frame_put(frame); /* Copied to ticket buffer; release frame. */
 }
 
+#define TLS_MT_NEW_SESSION_TICKET	4
+#define TLS_MT_KEY_UPDATE		24
+#define TLS_ALERT_UNEXPECTED_MESSAGE	10
+
 /* Process an incoming QUIC crypto (handshake) frame.
  *
  * This function behaves similarly to quic_inq_stream_recv(), but operates on
@@ -507,6 +511,19 @@ int quic_inq_handshake_recv(struct sock *sk, struct quic_frame *frame,
 	    (level == QUIC_CRYPTO_HANDSHAKE &&
 	     quic_crypto(sk, QUIC_CRYPTO_APP)->recv_ready)) {
 		frame->errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
+		return -EINVAL;
+	}
+
+	/* rfc9001#section-4.4, section-6: post-handshake, a server accepts no
+	 * 1-RTT CRYPTO; a client only NewSessionTicket.
+	 */
+	if (level == QUIC_CRYPTO_APP &&
+	    (quic_is_serv(sk) ||
+	     (!offset && frame->data[0] != TLS_MT_NEW_SESSION_TICKET))) {
+		frame->errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
+		if (!offset && frame->data[0] == TLS_MT_KEY_UPDATE)
+			frame->errcode = QUIC_TRANSPORT_ERROR_CRYPTO +
+					 TLS_ALERT_UNEXPECTED_MESSAGE;
 		return -EINVAL;
 	}
 

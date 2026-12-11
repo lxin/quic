@@ -2564,9 +2564,7 @@ done:
 	}
 
 	/* Clean up transmitted handshake packets and disable handshake keys. */
-	quic_outq_transmitted_sack(sk, QUIC_CRYPTO_HANDSHAKE, QUIC_PN_MAX, 0,
-				   -1, 0, NULL, gfp);
-	quic_crypto_discard(quic_crypto(sk, QUIC_CRYPTO_HANDSHAKE));
+	quic_outq_space_discard(sk, QUIC_CRYPTO_HANDSHAKE, gfp);
 	if (paths->pref_addr) {
 		/* If a preferred address is set, bind to it to allow client
 		 * use at any time.
