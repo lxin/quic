@@ -866,6 +866,30 @@ static void quic_outq_psent_list_purge(struct sock *sk, u8 level, gfp_t gfp)
 	}
 }
 
+/* Purge control_list frames of a discarded packet number space: they can no
+ * longer be sent once the space's keys are dropped.
+ */
+static void quic_outq_control_list_purge(struct sock *sk, u8 level)
+{
+	struct quic_outqueue *outq = quic_outq(sk);
+	struct quic_frame *frame, *next;
+	int len = 0, bytes = 0;
+
+	list_for_each_entry_safe(frame, next, &outq->control_list, list) {
+		if (frame->level != level)
+			continue;
+
+		if (frame->number < 0)
+			outq->unsent_bytes -= frame->bytes;
+		len += quic_frame_size(frame);
+		bytes += frame->bytes;
+		list_del_init(&frame->list);
+		quic_frame_put(frame);
+	}
+	outq->unacked_bytes -= bytes;
+	quic_outq_data_wfree(len, sk);
+}
+
 /* rfc9002#section-a.11: OnPacketNumberSpaceDiscarded()
  *
  * Discard the Initial or Handshake packet number space: drop the space's keys,
@@ -879,6 +903,7 @@ void quic_outq_space_discard(struct sock *sk, u8 level, gfp_t gfp)
 	struct quic_outqueue *outq = quic_outq(sk);
 
 	quic_outq_psent_list_purge(sk, level, gfp);
+	quic_outq_control_list_purge(sk, level);
 	quic_crypto_discard(quic_crypto(sk, level));
 
 	outq->pto_count = 0;
