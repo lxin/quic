@@ -1880,6 +1880,8 @@ out:
 	return (int)(frame->len - len);
 }
 
+#define QUIC_MAX_STREAMS_LIMIT	BIT_ULL(60)
+
 static int quic_frame_max_streams_uni_process(struct sock *sk,
 					      struct quic_frame *frame,
 					      u8 type, gfp_t gfp)
@@ -3400,14 +3402,14 @@ int quic_frame_parse_transport_params_ext(struct sock *sk,
 				return -EINVAL;
 			if (value > QUIC_MAX_STREAMS_LIMIT)
 				return -EINVAL;
-			params->max_streams_bidi = value;
+			params->max_streams_bidi = min(value, QUIC_MAX_STREAMS);
 			break;
 		case QUIC_TRANSPORT_PARAM_INITIAL_MAX_STREAMS_UNI:
 			if (!quic_get_param(&value, &p, &len))
 				return -EINVAL;
 			if (value > QUIC_MAX_STREAMS_LIMIT)
 				return -EINVAL;
-			params->max_streams_uni = value;
+			params->max_streams_uni = min(value, QUIC_MAX_STREAMS);
 			break;
 		case QUIC_TRANSPORT_PARAM_MAX_IDLE_TIMEOUT:
 			if (!quic_get_param(&value, &p, &len))
