@@ -1078,6 +1078,8 @@ out:
 static int quic_wait_for_send(struct sock *sk, long *timeo, int len)
 {
 	DEFINE_WAIT(wait);
+	long vm_wait;
+	bool wspace;
 	int err = 0;
 
 	for (;;) {
@@ -1100,11 +1102,24 @@ static int quic_wait_for_send(struct sock *sk, long *timeo, int len)
 			err = -EAGAIN;
 			break;
 		}
-		if (len <= sk_stream_wspace(sk) && sk_wmem_schedule(sk, len))
+		wspace = (len <= sk_stream_wspace(sk));
+		if (wspace && sk_wmem_schedule(sk, len))
 			break;
 
 		release_sock(sk);
-		*timeo = schedule_timeout(*timeo);
+		if (wspace) {
+			/* Memory pressure, not lack of buffer space: no wakeup
+			 * is coming, so poll with a bounded timeout.
+			 */
+			vm_wait = get_random_u32_below(HZ / 5) + 2;
+			if (vm_wait > *timeo)
+				vm_wait = *timeo;
+			vm_wait -= schedule_timeout(vm_wait);
+			if (*timeo != MAX_SCHEDULE_TIMEOUT)
+				*timeo -= vm_wait;
+		} else {
+			*timeo = schedule_timeout(*timeo);
+		}
 		lock_sock(sk);
 	}
 	finish_wait(sk_sleep(sk), &wait);
@@ -1134,6 +1149,8 @@ static int quic_wait_for_stream_send(struct sock *sk,
 	struct quic_stream_table *streams = quic_streams(sk);
 	s64 stream_id = stream->id;
 	DEFINE_WAIT(wait);
+	long vm_wait;
+	bool wspace;
 	int err = 0;
 
 	for (;;) {
@@ -1162,12 +1179,25 @@ static int quic_wait_for_stream_send(struct sock *sk,
 				err = -ENOSPC;
 			break;
 		}
-		if (quic_sock_stream_writable(sk, stream, flags, len,
-					      GFP_ATOMIC))
+		wspace = (len <= quic_outq_wspace(sk, stream));
+		if (wspace && sk_wmem_schedule(sk, len))
 			break;
 
 		release_sock(sk);
-		*timeo = schedule_timeout(*timeo);
+		if (wspace) {
+			/* Buffer space and flow control allow the send, so the
+			 * block is memory pressure: no wakeup is coming, poll
+			 * with a bounded timeout.
+			 */
+			vm_wait = get_random_u32_below(HZ / 5) + 2;
+			if (vm_wait > *timeo)
+				vm_wait = *timeo;
+			vm_wait -= schedule_timeout(vm_wait);
+			if (*timeo != MAX_SCHEDULE_TIMEOUT)
+				*timeo -= vm_wait;
+		} else {
+			*timeo = schedule_timeout(*timeo);
+		}
 		lock_sock(sk);
 
 		/* Re-fetch the stream after sleeping. It may have been closed,
