@@ -1126,7 +1126,7 @@ static void quic_outq_psent_retransmit_frames(struct sock *sk,
  * send queue. It updates loss time, congestion control state, inflight bytes,
  * and the send window accordingly.
  */
-void quic_outq_retransmit_mark(struct sock *sk, u8 level, bool immediate)
+void quic_outq_retransmit_mark(struct sock *sk, u8 level)
 {
 	struct quic_pnspace *space = quic_pnspace(sk, level);
 	struct quic_outqueue *outq = quic_outq(sk);
@@ -1161,10 +1161,10 @@ void quic_outq_retransmit_mark(struct sock *sk, u8 level, bool immediate)
 		 *   (loss_delay) in the past.
 		 */
 		max = space->max_pn_acked_seen;
-		if (!immediate && sent->number > max)
+		if (sent->number > max)
 			break;
 
-		if (!immediate && sent->sent_time + delay > cong->time &&
+		if (sent->sent_time + delay > cong->time &&
 		    sent->number + QUIC_KPACKET_THRESHOLD > max) {
 			if (!space->loss_time ||
 			    space->loss_time > sent->sent_time + delay)
@@ -1189,6 +1189,33 @@ void quic_outq_retransmit_mark(struct sock *sk, u8 level, bool immediate)
 		/* Reset persistent congestion tracking at ACKed packet gaps. */
 		if (sent->gap)
 			cong->pc_start_time = 0;
+
+		list_del(&sent->list);
+		kfree(sent);
+	}
+}
+
+/* Requeue all outstanding packets of a space for retransmission, e.g. on a
+ * Retry or Version Negotiation. Not a loss, so congestion control is untouched.
+ */
+void quic_outq_retransmit_all(struct sock *sk, u8 level)
+{
+	struct quic_pnspace *space = quic_pnspace(sk, level);
+	struct quic_outqueue *outq = quic_outq(sk);
+	struct quic_packet_sent *sent, *next;
+
+	space->loss_time = 0;
+
+	list_for_each_entry_safe(sent, next, &outq->packet_sent_list, list) {
+		if (level && !sent->level)
+			break;
+		if (level != sent->level)
+			continue;
+
+		outq->inflight -= sent->len;
+		space->inflight -= sent->len;
+		/* Move frames from the packet back to the send queue. */
+		quic_outq_psent_retransmit_frames(sk, sent);
 
 		list_del(&sent->list);
 		kfree(sent);
@@ -1251,7 +1278,7 @@ void quic_outq_transmit_pto(struct sock *sk)
 		/* Move frames from lost packets back to the send queue, update
 		 * the loss detection timer, and retransmit the frames.
 		 */
-		quic_outq_retransmit_mark(sk, level, false);
+		quic_outq_retransmit_mark(sk, level);
 		quic_outq_update_loss_timer(sk);
 		quic_outq_transmit(sk, gfp);
 		return;

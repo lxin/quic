@@ -102,8 +102,10 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level, s64 largest,
 				u64 *ack_largest_time, gfp_t gfp);
 void quic_outq_packet_sent_tail(struct sock *sk, struct quic_packet_sent *info);
 void quic_outq_transmitted_tail(struct sock *sk, struct quic_frame *frame);
-void quic_outq_retransmit_mark(struct sock *sk, u8 level, bool immediate);
+
 void quic_outq_retransmit_list(struct sock *sk, struct list_head *head);
+void quic_outq_retransmit_mark(struct sock *sk, u8 level);
+void quic_outq_retransmit_all(struct sock *sk, u8 level);
 void quic_outq_update_loss_timer(struct sock *sk);
 
 void quic_outq_space_discard(struct sock *sk, u8 level, gfp_t gfp);

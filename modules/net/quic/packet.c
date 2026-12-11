@@ -1346,7 +1346,7 @@ static int quic_packet_retry_process(struct sock *sk, struct sk_buff *skb)
 	 *
 	 * (Retransmit CRYPTO in Initial packet, save token in quic_token()).
 	 */
-	quic_outq_retransmit_mark(sk, QUIC_CRYPTO_INITIAL, true);
+	quic_outq_retransmit_all(sk, QUIC_CRYPTO_INITIAL);
 	quic_outq_update_loss_timer(sk);
 	quic_outq_transmit(sk, gfp);
 
@@ -1418,7 +1418,7 @@ static int quic_packet_version_process(struct sock *sk, struct sk_buff *skb)
 		if (err)
 			goto err;
 		/* Retransmit CRYPTO in Initial packet with new version. */
-		quic_outq_retransmit_mark(sk, QUIC_CRYPTO_INITIAL, true);
+		quic_outq_retransmit_all(sk, QUIC_CRYPTO_INITIAL);
 		quic_outq_update_loss_timer(sk);
 		quic_outq_transmit(sk, GFP_KERNEL);
 		paths->version = 1;
@@ -1831,7 +1831,7 @@ skip:
 			 * packets and a PTO to ensure acknowledgments are
 			 * received.
 			 */
-			quic_outq_retransmit_mark(sk, cb->level, false);
+			quic_outq_retransmit_mark(sk, cb->level);
 			quic_outq_update_loss_timer(sk);
 		}
 
@@ -2011,7 +2011,7 @@ static int quic_packet_app_process_done(struct sock *sk, struct sk_buff *skb,
 		 * QUIC senders use acknowledgments to detect lost packets and
 		 * a PTO to ensure acknowledgments are received.
 		 */
-		quic_outq_retransmit_mark(sk, QUIC_CRYPTO_APP, false);
+		quic_outq_retransmit_mark(sk, QUIC_CRYPTO_APP);
 		quic_outq_update_loss_timer(sk);
 	}
 
