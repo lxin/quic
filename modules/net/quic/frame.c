@@ -1732,6 +1732,11 @@ static int quic_frame_reset_stream_process(struct sock *sk,
 	inq->highest += (finalsz - stream->recv.highest);
 	quic_inq_flow_control(sk, NULL, finalsz - stream->recv.bytes, gfp);
 
+	/* Advance recv.highest too, so bytes accounted here are not re-checked
+	 * against the flow-control budget by a reordered STREAM frame.
+	 */
+	stream->recv.highest = finalsz;
+
 	/* Release the receive stream. */
 	quic_stream_put(streams, stream, quic_is_serv(sk), false);
 out:
