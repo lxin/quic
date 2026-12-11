@@ -1210,22 +1210,16 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 
 	delay = !!(flags & MSG_MORE); /* Determine if this is a delayed send. */
 	if (has_hinfo) { /* Handshake Messages Send Path. */
+		level = hinfo.crypto_level;
 		/* Initial, Handshake and App (TLS NewSessionTicket) only. */
-		if (hinfo.crypto_level >= QUIC_CRYPTO_EARLY) {
+		if (level >= QUIC_CRYPTO_EARLY) {
 			err = -EINVAL;
 			goto err;
 		}
-		crypto = quic_crypto(sk, hinfo.crypto_level);
+		crypto = quic_crypto(sk, level);
 		if (!crypto->send_ready) {
 			/* Cannot send until crypto keys are ready. */
 			err = -EINVAL;
-			goto err;
-		}
-		/* Set packet context (overhead, MSS, etc.) before
-		 * fragmentation.
-		 */
-		if (quic_packet_config(sk, hinfo.crypto_level, 0)) {
-			err = -ENETUNREACH;
 			goto err;
 		}
 		if (!msg_len) {
@@ -1234,7 +1228,7 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 		}
 
 		/* Prepare the message info used by the frame creator. */
-		msginfo.level = hinfo.crypto_level;
+		msginfo.level = level;
 		msginfo.msg = &msg->msg_iter;
 		/* Send until all data from the message iterator is consumed. */
 		while (iov_iter_count(&msg->msg_iter) > 0) {
@@ -1254,6 +1248,16 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 						goto err;
 					goto out;
 				}
+			}
+			/* Set packet context (overhead, MSS, etc.) before
+			 * fragmentation.
+			 */
+			if (quic_packet_update(sk, level, !bytes)) {
+				if (!bytes) {
+					err = -ENETUNREACH;
+					goto err;
+				}
+				goto out;
 			}
 			frame = quic_frame_create(sk, QUIC_FRAME_CRYPTO,
 						  &msginfo, gfp);
@@ -1287,11 +1291,6 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 	}
 
 	level = quic_is_established(sk) ? QUIC_CRYPTO_APP : QUIC_CRYPTO_EARLY;
-	if (quic_packet_config(sk, level, 0)) {
-		err = -ENETUNREACH;
-		goto err;
-	}
-
 	if (flags & MSG_QUIC_DATAGRAM) { /* Datagram Messages Send Path. */
 		if (!outq->max_datagram_frame_size) {
 			/* Peer doesn't allow datagrams. */
@@ -1311,6 +1310,10 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 			err = quic_wait_for_send(sk, &timeo, len);
 			if (err)
 				goto err;
+		}
+		if (quic_packet_update(sk, level, true)) {
+			err = -ENETUNREACH;
+			goto err;
 		}
 		frame = quic_frame_create(sk, QUIC_FRAME_DATAGRAM,
 					  &msg->msg_iter, gfp);
@@ -1364,6 +1367,14 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 					goto err;
 				goto out;
 			}
+		}
+
+		if (quic_packet_update(sk, level, !bytes)) {
+			if (!bytes) {
+				err = -ENETUNREACH;
+				goto err;
+			}
+			goto out;
 		}
 
 		/* Reuse the last queued frame before committing any data. */
