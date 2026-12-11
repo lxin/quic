@@ -1014,7 +1014,7 @@ void quic_outq_update_loss_timer(struct sock *sk)
 
 out:
 	if (time > now + t)
-		t = min_t(u64, time - now, U32_MAX);
+		t = time - now;
 	quic_timer_reset(sk, QUIC_TIMER_LOSS, t);
 }
 
@@ -1369,7 +1369,7 @@ int quic_outq_probe_path_alt(struct sock *sk, bool cork, gfp_t gfp)
 	quic_outq_transmit_frame(sk, QUIC_FRAME_PATH_CHALLENGE, NULL, 1, cork,
 				 gfp);
 
-	timeout = max_t(u32, quic_cong(sk)->pto * 2, QUIC_MIN_PATH_TIMEOUT);
+	timeout = max_t(u64, quic_cong(sk)->pto * 2, QUIC_MIN_PATH_TIMEOUT);
 	quic_timer_reset(sk, QUIC_TIMER_PATH, timeout);
 	return 0;
 }

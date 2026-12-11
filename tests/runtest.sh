@@ -26,6 +26,8 @@ cleanup()
 	ip -6 addr del ::2/128 dev lo > /dev/null 2>&1
 	ip addr del 127.0.0.2/8 dev lo > /dev/null 2>&1
 	tc qdisc del dev lo root netem loss 30% > /dev/null 2>&1
+	tc qdisc del dev lo root netem delay 4s > /dev/null 2>&1
+	pkill rtt_test > /dev/null 2>&1
 	pkill func_test > /dev/null 2>&1
 	pkill perf_test > /dev/null 2>&1
 	pkill alpn_test > /dev/null 2>&1
@@ -313,7 +315,18 @@ pto_tests()
 	./pto_test || return 1
 }
 
-TESTS="func perf rr netem http3 tlshd alpn ticket sample pto"
+rtt_tests()
+{
+	modprobe -q sch_netem || return 0
+	tc qdisc add dev lo root netem delay 4s
+	print_start "Long RTT Tests (8s RTT, 8s initial RTT on both sides)"
+	daemon_run ./rtt_test server 0.0.0.0 1234 ./keys/server-psk.txt 8000 0
+	./rtt_test client 127.0.0.1 1234 ./keys/client-psk.txt 8000 0 1 || return 1
+	daemon_stop "rtt_test"
+	tc qdisc del dev lo root netem delay 4s
+}
+
+TESTS="func perf rr netem http3 tlshd alpn ticket sample pto rtt"
 trap cleanup EXIT
 
 [ "$1" = "" ] || TESTS=$@

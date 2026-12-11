@@ -1067,7 +1067,8 @@ The initial smoothed RTT. Options include:
 .IP \[bu] 4
 `333000` (default)
 .IP \[bu] 4
-At least QUIC_RTO_MIN (100000) and less than QUIC_RTO_MAX (6000000)
+At least QUIC_RTT_MIN (1000), up to the maximum of a 32-bit value (about 71
+minutes)
 .RE
 .IP "congestion_control_algo"
 Congestion control algorithm. Options may include:
