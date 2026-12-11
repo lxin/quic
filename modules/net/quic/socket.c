@@ -2000,6 +2000,7 @@ static int quic_sock_set_connection_id(struct sock *sk, void *kopt, u32 len)
 		last = quic_conn_id_last_number(id_set);
 		first = quic_conn_id_first_number(id_set);
 		if (number > last || number <= first ||
+		    number - first > id_set->max_count ||
 		    number + id_set->max_count > U32_MAX)
 			return -EINVAL;
 	}
