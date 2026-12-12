@@ -484,7 +484,8 @@ out:
  * This function behaves similarly to quic_inq_stream_recv(), but operates on
  * different crypto levels instead of streams.
  *
- * Returns: 0 on success, or -ENOBUFS if buffer limits are exceeded.
+ * Returns: 0 on success, -ENOBUFS if buffer limits are exceeded, or -EINVAL on
+ * protocol violation.
  */
 int quic_inq_handshake_recv(struct sock *sk, struct quic_frame *frame,
 			    gfp_t gfp)
