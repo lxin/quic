@@ -167,6 +167,7 @@ static bool quic_inq_stream_tail(struct sock *sk, struct quic_stream *stream,
 	 * enters the "Data Recvd" state.
 	 */
 	stream->recv.state = update.state;
+	stream->recv.finalsz = update.finalsz;
 
 	/* Detach stream from recv_list frames and purge from stream_list. */
 	list_for_each_entry(frame, head, list) {
@@ -214,7 +215,8 @@ int quic_inq_stream_recv(struct sock *sk, struct quic_frame *frame,
 	struct quic_frame *pos;
 	bool size_known;
 
-	size_known = (stream->recv.state == QUIC_STREAM_RECV_STATE_SIZE_KNOWN);
+	/* The final size is known in every state past RECV. */
+	size_known = (stream->recv.state >= QUIC_STREAM_RECV_STATE_SIZE_KNOWN);
 	off = offset + frame->bytes;
 
 	/* rfc9000#section-4.5:
