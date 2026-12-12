@@ -94,7 +94,7 @@ stream_out:
 
 	/* Check and update stream-level flow control. */
 	window = stream->recv.window;
-	if (stream->recv.state >= QUIC_STREAM_RECV_STATE_RECVD ||
+	if (stream->recv.state >= QUIC_STREAM_RECV_STATE_SIZE_KNOWN ||
 	    stream->recv.bytes + window - stream->recv.max_bytes <
 	    max_t(u32, 1, (window >> QUIC_INQ_RWND_SHIFT)))
 		goto out;
