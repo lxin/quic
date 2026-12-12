@@ -1999,7 +1999,7 @@ static int quic_packet_app_process_done(struct sock *sk, struct sk_buff *skb,
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
 	struct quic_inqueue *inq = quic_inq(sk);
 	s64 max_bidi, max_uni;
-	u8 frame;
+	u16 type;
 
 	/* Only process migration on the latest PN seen. */
 	if (cb->number == space->max_pn_seen)
@@ -2020,14 +2020,14 @@ static int quic_packet_app_process_done(struct sock *sk, struct sk_buff *skb,
 		 * pending flag on send failure so a later packet retries.
 		 */
 		if (max_uni) {
-			frame = QUIC_FRAME_MAX_STREAMS_UNI;
-			if (quic_outq_transmit_frame(sk, frame, &max_uni, 0,
+			type = QUIC_FRAME_MAX_STREAMS_UNI;
+			if (quic_outq_transmit_frame(sk, type, &max_uni, 0,
 						     true, gfp))
 				streams->recv.uni_pending = 1;
 		}
 		if (max_bidi) {
-			frame = QUIC_FRAME_MAX_STREAMS_BIDI;
-			if (quic_outq_transmit_frame(sk, frame, &max_bidi, 0,
+			type = QUIC_FRAME_MAX_STREAMS_BIDI;
+			if (quic_outq_transmit_frame(sk, type, &max_bidi, 0,
 						     true, gfp))
 				streams->recv.bidi_pending = 1;
 		}

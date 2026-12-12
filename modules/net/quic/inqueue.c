@@ -56,9 +56,10 @@ void quic_inq_flow_control(struct sock *sk, struct quic_stream *stream,
 {
 	struct quic_pnspace *space = quic_pnspace(sk, QUIC_CRYPTO_APP);
 	struct quic_inqueue *inq = quic_inq(sk);
-	u8 frame, transmit = 0;
+	u8 transmit = 0;
 	u64 max_bytes;
 	u32 window;
+	u16 type;
 
 	if (!bytes)
 		return;
@@ -76,10 +77,10 @@ void quic_inq_flow_control(struct sock *sk, struct quic_stream *stream,
 		window >>= 1;
 	if (inq->max_bytes >= inq->bytes + window)
 		goto stream_out;
-	frame = QUIC_FRAME_MAX_DATA;
+	type = QUIC_FRAME_MAX_DATA;
 	max_bytes = inq->max_bytes;
 	inq->max_bytes = inq->bytes + window;
-	if (quic_outq_transmit_frame(sk, frame, inq, 0, true, gfp)) {
+	if (quic_outq_transmit_frame(sk, type, inq, 0, true, gfp)) {
 		inq->max_bytes = max_bytes;
 		goto stream_out;
 	}
@@ -102,10 +103,10 @@ stream_out:
 		window >>= 1;
 	if (stream->recv.max_bytes >= stream->recv.bytes + window)
 		goto out;
-	frame = QUIC_FRAME_MAX_STREAM_DATA;
+	type = QUIC_FRAME_MAX_STREAM_DATA;
 	max_bytes = stream->recv.max_bytes;
 	stream->recv.max_bytes = stream->recv.bytes + window;
-	if (quic_outq_transmit_frame(sk, frame, stream, 0, true, gfp)) {
+	if (quic_outq_transmit_frame(sk, type, stream, 0, true, gfp)) {
 		stream->recv.max_bytes = max_bytes;
 		goto out;
 	}
