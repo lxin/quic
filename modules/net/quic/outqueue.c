@@ -629,13 +629,13 @@ void quic_outq_transmit_probe(struct sock *sk, gfp_t gfp)
 	if (!quic_is_established(sk))
 		return;
 
-	/* Set probe packet size and encryption level. */
-	info.size = paths->pl.probe_size;
-	info.level = QUIC_CRYPTO_APP;
 	/* Save the packet number used for confirming the probe via ACK. */
 	pathmtu = quic_path_pl_send(paths, space->next_pn);
 	if (pathmtu) /* Pathmtu may drop if probe failures exceeds. */
 		quic_packet_mss_update(sk, pathmtu + taglen);
+	/* Set probe packet size and encryption level. */
+	info.size = paths->pl.probe_size;
+	info.level = QUIC_CRYPTO_APP;
 	if (quic_outq_transmit_frame(sk, QUIC_FRAME_PING, &info, 0, false, gfp))
 		paths->pl.number = 0;
 
