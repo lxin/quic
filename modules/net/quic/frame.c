@@ -2783,10 +2783,11 @@ int quic_frame_process(struct sock *sk, struct quic_frame *frame, gfp_t gfp)
 			 level);
 		if (quic_frame_ack_eliciting(type)) {
 			packet->ack_eliciting = 1;
-			/* Require immediate ACKs for non-crypto, non-stream or
-			 * stream-FIN frames.
+			/* Require immediate ACKs for non-crypto, non-stream,
+			 * non-datagram or stream-FIN frames.
 			 */
 			if (!quic_frame_crypto(type) &&
+			    !quic_frame_dgram(type) &&
 			    (!quic_frame_stream(type) ||
 			     (type & QUIC_STREAM_BIT_FIN)))
 				packet->ack_immediate = 1;
