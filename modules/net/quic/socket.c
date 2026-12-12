@@ -947,7 +947,8 @@ static bool quic_sock_stream_available(struct sock *sk, s64 stream_id,
 				       u32 flags, gfp_t gfp)
 {
 	struct quic_stream_table *streams = quic_streams(sk);
-	u8 type, blocked;
+	u8 blocked;
+	u16 type;
 
 	if (!quic_stream_id_exceeds(streams, stream_id, true))
 		return true;

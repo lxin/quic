@@ -83,7 +83,7 @@ void quic_outq_ctrl_tail(struct sock *sk, struct quic_frame *frame, bool cork,
 void quic_outq_transmit_pto(struct sock *sk);
 void quic_outq_update_path(struct sock *sk);
 
-int quic_outq_transmit_frame(struct sock *sk, u8 type, void *data, u8 path,
+int quic_outq_transmit_frame(struct sock *sk, u16 type, void *data, u8 path,
 			     bool cork, gfp_t gfp);
 int quic_outq_transmit_reset_stream(struct sock *sk, struct quic_stream *stream,
 				    struct quic_errinfo *info, bool cork,
@@ -114,7 +114,7 @@ void quic_outq_reset_ecn(struct sock *sk, bool fail);
 
 void quic_outq_list_purge(struct sock *sk, struct list_head *head,
 			  struct quic_stream *stream);
-void quic_outq_transmit_close(struct sock *sk, u8 frame, u32 errcode, u8 level);
+void quic_outq_transmit_close(struct sock *sk, u16 type, u32 errcode, u8 level);
 void quic_outq_transmit_probe(struct sock *sk, gfp_t gfp);
 void quic_outq_transmit_app_close(struct sock *sk);
 
