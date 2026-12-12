@@ -2097,8 +2097,8 @@ static int quic_frame_stream_data_blocked_process(struct sock *sk,
 		goto out;
 	}
 
-	if (stream->recv.state >= QUIC_STREAM_RECV_STATE_RECVD)
-		goto out; /* Skip if stream has received all data or a reset. */
+	if (stream->recv.state >= QUIC_STREAM_RECV_STATE_SIZE_KNOWN)
+		goto out; /* Skip if the final size is known or a reset. */
 
 	/* Follows the same processing logic as
 	 * quic_frame_data_blocked_process().
