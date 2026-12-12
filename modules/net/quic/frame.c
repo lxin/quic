@@ -3511,7 +3511,10 @@ int quic_frame_parse_transport_params_ext(struct sock *sk,
 			params->disable_compatible_version = 0;
 			break;
 		case QUIC_TRANSPORT_PARAM_PREFERRED_ADDRESS:
-			if (is_serv)
+			/* rfc9000#section-18.2: not allowed with a zero-length
+			 * server connection ID.
+			 */
+			if (is_serv || !active->len)
 				return -EINVAL;
 			err = quic_frame_get_address(&addr, &conn_id, token, &p,
 						     &len, sk);
