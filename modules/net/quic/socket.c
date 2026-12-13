@@ -3087,6 +3087,10 @@ out:
 
 static int quic_backlog_rcv(struct sock *sk, struct sk_buff *skb)
 {
+	/* No kcov section here: quic_accept_sock_exists() dispatches again onto
+	 * the accepted child from inside quic_packet_rcv()'s section, and kcov
+	 * forbids nested softirq sections.
+	 */
 	return quic_packet_process(sk, skb, GFP_ATOMIC);
 }
 
