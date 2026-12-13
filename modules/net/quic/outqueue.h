@@ -108,7 +108,7 @@ void quic_outq_retransmit_mark(struct sock *sk, u8 level);
 void quic_outq_retransmit_all(struct sock *sk, u8 level);
 void quic_outq_update_loss_timer(struct sock *sk);
 
-struct quic_frame *quic_outq_control_find(struct sock *sk, u8 type, u8 path);
+struct quic_frame *quic_outq_control_find(struct sock *sk, u16 type, u8 path);
 void quic_outq_space_discard(struct sock *sk, u8 level, gfp_t gfp);
 void quic_outq_reset_ecn(struct sock *sk, bool fail);
 

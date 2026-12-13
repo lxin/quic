@@ -1421,7 +1421,7 @@ void quic_outq_update_path(struct sock *sk)
 }
 
 /* Find a queued control frame of the given type and path, or NULL. */
-struct quic_frame *quic_outq_control_find(struct sock *sk, u8 type, u8 path)
+struct quic_frame *quic_outq_control_find(struct sock *sk, u16 type, u8 path)
 {
 	struct quic_frame *pos;
 
