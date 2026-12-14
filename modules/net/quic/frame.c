@@ -3583,6 +3583,14 @@ int quic_frame_parse_transport_params_ext(struct sock *sk,
 		    quic_packet(sk)->version != QUIC_VERSION_V1 &&
 		    !param_seen[quic_frame_param_idx(type)])
 			return -EPROTONOSUPPORT;
+		/* rfc9221#section-3: a client that stored the value with its
+		 * 0-RTT state MUST terminate the connection with
+		 * PROTOCOL_VIOLATION if the new one is smaller, including 0
+		 * when the parameter is omitted.
+		 */
+		if (params->max_datagram_frame_size <
+		    quic_outq(sk)->max_datagram_frame_size)
+			return -EACCES;
 	}
 	return 0;
 }
