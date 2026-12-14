@@ -344,9 +344,9 @@ static int quic_crypto_header_protect(struct quic_crypto *crypto,
 				      struct sk_buff *skb, bool enc, gfp_t gfp)
 {
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
-	u8 *mask, *iv, *p, h_mask, chacha;
-	struct skcipher_request *req;
+	struct quic_crypto_hp *hp;
 	struct crypto_skcipher *tfm;
+	u8 *mask, *p, h_mask, chacha;
 	struct sk_buff *trailer;
 	struct scatterlist sg;
 	int err, i;
@@ -354,6 +354,7 @@ static int quic_crypto_header_protect(struct quic_crypto *crypto,
 	chacha = quic_crypto_is_cipher_chacha(crypto);
 	if (!enc) {
 		tfm = crypto->rx_hp_tfm;
+		hp = &crypto->rx_hp;
 		if (cb->length < QUIC_PN_MAX_LEN + QUIC_SAMPLE_LEN)
 			return -EINVAL;
 
@@ -362,12 +363,12 @@ static int quic_crypto_header_protect(struct quic_crypto *crypto,
 			return err;
 	} else {
 		tfm = crypto->tx_hp_tfm;
+		hp = &crypto->tx_hp;
 	}
 
-	mask = quic_crypto_skcipher_mem_alloc(tfm, QUIC_SAMPLE_LEN, &iv, &req,
-					      gfp);
-	if (!mask)
-		return -ENOMEM;
+	mask = hp->mask;
+	memset(mask, 0, QUIC_SAMPLE_LEN);
+	memset(hp->iv, 0, crypto_skcipher_ivsize(tfm));
 
 	/* rfc9001#section-5.4.2: Header Protection Sample:
 	 *
@@ -389,11 +390,12 @@ static int quic_crypto_header_protect(struct quic_crypto *crypto,
 	 *     mask = ChaCha20(hp_key, counter, nonce, {0,0,0,0,0})
 	 */
 	p = skb->data + cb->number_offset + QUIC_PN_MAX_LEN;
-	memcpy((chacha ? iv : mask), p, QUIC_SAMPLE_LEN);
+	memcpy((chacha ? hp->iv : mask), p, QUIC_SAMPLE_LEN);
 	sg_init_one(&sg, mask, QUIC_SAMPLE_LEN);
-	skcipher_request_set_tfm(req, tfm);
-	skcipher_request_set_crypt(req, &sg, &sg, QUIC_SAMPLE_LEN, iv);
-	err = crypto_skcipher_encrypt(req);
+	skcipher_request_set_tfm(hp->req, tfm);
+	skcipher_request_set_callback(hp->req, 0, NULL, NULL);
+	skcipher_request_set_crypt(hp->req, &sg, &sg, QUIC_SAMPLE_LEN, hp->iv);
+	err = crypto_skcipher_encrypt(hp->req);
 	if (err)
 		goto out;
 
@@ -428,7 +430,7 @@ static int quic_crypto_header_protect(struct quic_crypto *crypto,
 	if (!enc)
 		err = quic_crypto_get_number(skb);
 out:
-	kfree_sensitive(mask);
+	memzero_explicit(mask, QUIC_SAMPLE_LEN);
 	return err;
 }
 
@@ -791,6 +793,14 @@ int quic_crypto_set_cipher(struct quic_crypto *crypto, u32 type)
 		goto err;
 	}
 	crypto->rx_hp_tfm = tfm;
+	crypto->rx_hp.mask = quic_crypto_skcipher_mem_alloc(tfm, QUIC_SAMPLE_LEN,
+							    &crypto->rx_hp.iv,
+							    &crypto->rx_hp.req,
+							    GFP_KERNEL);
+	if (!crypto->rx_hp.mask) {
+		err = -ENOMEM;
+		goto err;
+	}
 
 	/* Allocate AEAD transform for each TX key phase and a single HP
 	 * transform shared by both phases.
@@ -813,6 +823,14 @@ int quic_crypto_set_cipher(struct quic_crypto *crypto, u32 type)
 		goto err;
 	}
 	crypto->tx_hp_tfm = tfm;
+	crypto->tx_hp.mask = quic_crypto_skcipher_mem_alloc(tfm, QUIC_SAMPLE_LEN,
+							    &crypto->tx_hp.iv,
+							    &crypto->tx_hp.req,
+							    GFP_KERNEL);
+	if (!crypto->tx_hp.mask) {
+		err = -ENOMEM;
+		goto err;
+	}
 
 	crypto->cipher = cipher;
 	crypto->cipher_type = type;
@@ -965,6 +983,8 @@ void quic_crypto_free(struct quic_crypto *crypto)
 		crypto_free_skcipher(crypto->rx_hp_tfm);
 	if (crypto->tx_hp_tfm)
 		crypto_free_skcipher(crypto->tx_hp_tfm);
+	kfree_sensitive(crypto->rx_hp.mask);
+	kfree_sensitive(crypto->tx_hp.mask);
 
 	memzero_explicit(crypto, offsetof(struct quic_crypto, send_offset));
 }
