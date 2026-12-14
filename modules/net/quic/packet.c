@@ -281,7 +281,7 @@ void quic_packet_rcv_err_pmtu(struct sock *sk)
 
 		dst = __sk_dst_get(sk);
 		if (dst) {
-			dst->ops->update_pmtu(dst, sk, NULL, info, true);
+			dst->ops->update_pmtu(dst, sk, NULL, info, false);
 			/* Invalidate cached dst. Next quic_packet_route()
 			 * during transmission will pick up the updated MTU
 			 * from the newly created route exception and call
