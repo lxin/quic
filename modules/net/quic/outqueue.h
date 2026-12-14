@@ -114,7 +114,7 @@ void quic_outq_reset_ecn(struct sock *sk, bool fail);
 
 void quic_outq_list_purge(struct sock *sk, struct list_head *head,
 			  struct quic_stream *stream);
-void quic_outq_transmit_close(struct sock *sk, u16 type, u32 errcode, u8 level);
+void quic_outq_transmit_close(struct sock *sk, u16 frame, u32 errcode);
 void quic_outq_transmit_probe(struct sock *sk, gfp_t gfp);
 void quic_outq_transmit_app_close(struct sock *sk);
 

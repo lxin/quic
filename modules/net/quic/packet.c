@@ -1511,7 +1511,7 @@ static int quic_packet_process_error(struct sock *sk, struct sk_buff *skb,
 	}
 
 send:
-	quic_outq_transmit_close(sk, cb->errframe, cb->errcode, cb->level);
+	quic_outq_transmit_close(sk, cb->errframe, cb->errcode);
 	kfree_skb(skb);
 	return err;
 }
