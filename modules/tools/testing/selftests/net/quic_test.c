@@ -1006,6 +1006,7 @@ static int test_handshake(int *connectfd_p, int *acceptfd_p)
 		return -1;
 	if (send_abnormal_client_hello(connectfd))
 		return -1;
+	close(connectfd);
 	close_sockets(sockfd[0], sockfd[2]);
 	printf("[] Handshake with ALPN demux (abnormal Client Hello)\n");
 
