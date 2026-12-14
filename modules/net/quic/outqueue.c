@@ -644,58 +644,67 @@ void quic_outq_transmit_probe(struct sock *sk, gfp_t gfp)
 	quic_timer_reset(sk, QUIC_TIMER_PMTU, paths->plpmtud_interval);
 }
 
-/* Queue and send a CONNECTION_CLOSE frame to terminate the connection. */
-void quic_outq_transmit_close(struct sock *sk, u16 type, u32 errcode, u8 level)
+/* Queue and send a CONNECTION_CLOSE frame to terminate the connection.
+ *
+ * rfc9000#section-10.2.3: send the close at every level we still have send
+ * keys for, so the peer can process at least one.  Keys of a level are
+ * discarded once the peer is known to process the next one.
+ */
+void quic_outq_transmit_close(struct sock *sk, u16 frame, u32 errcode)
 {
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_connection_close c = {};
 	gfp_t gfp = GFP_KERNEL;
+	u8 i;
 
-	c.errcode = errcode;
-	c.frame = type;
-	quic_inq_event_recv(sk, QUIC_EVENT_CONNECTION_CLOSE, &c, sizeof(c),
-			    gfp);
+	if (errcode) {
+		c.errcode = errcode;
+		c.frame = frame;
+		quic_inq_event_recv(sk, QUIC_EVENT_CONNECTION_CLOSE, &c,
+				    sizeof(c), gfp);
+		outq->close_errcode = errcode;
+		outq->close_frame = frame;
+	}
 
-	outq->close_errcode = errcode;
-	outq->close_frame = type;
+	for (i = 0; i <= QUIC_CRYPTO_HANDSHAKE; i++) {
+		if (!quic_crypto(sk, i)->send_ready)
+			continue;
+		quic_outq_transmit_frame(sk, QUIC_FRAME_CONNECTION_CLOSE, &i, 0,
+					 true, gfp);
+	}
 
-	quic_outq_transmit_frame(sk, QUIC_FRAME_CONNECTION_CLOSE, &level, 0,
-				 false, gfp);
+	quic_outq_transmit(sk, gfp); /* Flush the queued close frames. */
 	quic_set_state(sk, QUIC_SS_CLOSED);
 }
 
-/* Send an application-level CONNECTION_CLOSE frame, typically called by
- * close() or shutdown().
+/* Send an application-initiated close, typically from close() or shutdown().
+ *
+ * CONNECTION_CLOSE_APP is sent once the handshake is confirmed; before that
+ * it is not allowed in Initial and Handshake packets, so fall back to
+ * quic_outq_transmit_close().
  */
 void quic_outq_transmit_app_close(struct sock *sk)
 {
 	struct quic_outqueue *outq = quic_outq(sk);
+	u8 level = QUIC_CRYPTO_APP;
 	gfp_t gfp = GFP_KERNEL;
-	u16 type;
-	u8 level;
 
 	if (quic_is_closed(sk) || quic_is_listen(sk))
 		return;
 
-	if (quic_is_establishing(sk)) {
-		/* Handshake in progress: send in INITIAL/HANDSHAKE packets. */
-		level = quic_paths(sk)->validated ? QUIC_CRYPTO_HANDSHAKE :
-						    QUIC_CRYPTO_INITIAL;
-		type = QUIC_FRAME_CONNECTION_CLOSE;
+	if (!quic_is_confirmed(sk)) {
 		/* Keep a TLS alert (rfc9001#section-4.8). */
 		if (outq->close_errcode < QUIC_TRANSPORT_ERROR_CRYPTO ||
 		    outq->close_errcode > QUIC_TRANSPORT_ERROR_CRYPTO + 0xff)
 			outq->close_errcode = QUIC_TRANSPORT_ERROR_APPLICATION;
-		goto out;
+		quic_outq_transmit_close(sk, 0, 0);
+		return;
 	}
 
-	level = QUIC_CRYPTO_APP;
-	type = QUIC_FRAME_CONNECTION_CLOSE_APP;
 	outq->close_pending = 1;
 	quic_outq_transmit(sk, gfp); /* Flush before sending close frame. */
-
-out:
-	quic_outq_transmit_frame(sk, type, &level, 0, false, gfp);
+	quic_outq_transmit_frame(sk, QUIC_FRAME_CONNECTION_CLOSE_APP, &level, 0,
+				 false, gfp);
 }
 
 /* Processes frames in a sent packet that have been ACKed. */
