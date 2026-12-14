@@ -17,11 +17,7 @@
 #include <net/sock.h>
 #include <net/tls.h>
 
-#include "common.h"
-#include "pnspace.h"
-#include "connid.h"
-#include "crypto.h"
-#include "cong.h"
+#include "socket.h"
 
 #define quic_cong_in_cong_avoid(cong, time)	\
 	(!quic_cong_in_slow_start(cong) && !quic_cong_in_recovery(cong, time))
