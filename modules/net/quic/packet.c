@@ -2037,7 +2037,8 @@ static int quic_packet_app_process_done(struct sock *sk, struct sk_buff *skb,
 		goto out; /* No ACK-eliciting frame: skip ACK. */
 
 	if (packet->ack_immediate || cb->number < space->max_pn_seen ||
-	    cb->path) {
+	    cb->path ||
+	    quic_pnspace_sack_due(space)) {
 		space->need_sack = 1; /* ACK needed for this packet space. */
 		space->sack_path = cb->path; /* ACK on same path as packet. */
 		space->sack_pending = 0;
