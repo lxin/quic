@@ -129,6 +129,11 @@ out:
 	return err;
 free:
 	sk->sk_prot->unhash(sk);
+	/* Drain RCU readers (e.g. quic_listen_sock_lookup()) before the ALPN
+	 * can be freed by a later setsockopt(QUIC_SOCKOPT_ALPN).
+	 */
+	if (quic_is_listen(sk))
+		synchronize_rcu();
 	quic_set_state(sk, QUIC_SS_CLOSED);
 	sk->sk_max_ack_backlog = 0;
 	paths->validated = 0;
