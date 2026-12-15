@@ -622,6 +622,7 @@ void quic_inq_get_param(struct sock *sk, struct quic_transport_param *p)
 void quic_inq_set_param(struct sock *sk, struct quic_transport_param *p)
 {
 	struct quic_inqueue *inq = quic_inq(sk);
+	int rcvbuf;
 
 	if (p->remote) {
 		if (p->max_idle_timeout &&
@@ -647,8 +648,16 @@ void quic_inq_set_param(struct sock *sk, struct quic_transport_param *p)
 
 	inq->timeout = inq->max_idle_timeout;
 	inq->max_bytes = inq->max_data;
-	if (!(sk->sk_userlocks & SOCK_RCVBUF_LOCK))
-		WRITE_ONCE(sk->sk_rcvbuf, (int)p->max_data * 4);
+
+	if (sk->sk_userlocks & SOCK_RCVBUF_LOCK)
+		return;
+
+	/* Derive sk_rcvbuf from max_data, clamped to the sysctl_quic_rmem[]
+	 * min/max so a tiny max_data cannot drop it below a single packet.
+	 */
+	rcvbuf = clamp_t(int, p->max_data * 4, READ_ONCE(sysctl_quic_rmem[0]),
+			 READ_ONCE(sysctl_quic_rmem[2]));
+	WRITE_ONCE(sk->sk_rcvbuf, rcvbuf);
 }
 
 /* Process an incoming QUIC event and handle it for delivery. */
