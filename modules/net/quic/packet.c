@@ -2812,7 +2812,7 @@ void quic_packet_mss_update(struct sock *sk, u32 mss)
 /* Perform routing for the QUIC packet on the specified path, update header
  * length and MSS accordingly, reset path and start PMTU timer.
  */
-int quic_packet_route(struct sock *sk)
+static int quic_packet_route(struct sock *sk)
 {
 	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_packet *packet = quic_packet(sk);
