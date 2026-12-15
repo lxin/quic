@@ -1042,9 +1042,9 @@ static int quic_frame_crypto_process(struct sock *sk, struct quic_frame *frame,
 	int err;
 
 	if (!quic_get_var(&p, &len, &offset))
-		return -EINVAL;
+		return -EBADMSG;
 	if (!quic_get_var(&p, &len, &length) || length > len)
-		return -EINVAL;
+		return -EBADMSG;
 	if (!length)
 		goto out;
 	/* rfc9000#section-19.6:
@@ -1109,16 +1109,16 @@ static int quic_frame_stream_process(struct sock *sk, struct quic_frame *frame,
 	int err;
 
 	if (!quic_get_var(&p, &len, &stream_id))
-		return -EINVAL;
+		return -EBADMSG;
 	if (type & QUIC_STREAM_BIT_OFF) {
 		if (!quic_get_var(&p, &len, &offset))
-			return -EINVAL;
+			return -EBADMSG;
 	}
 
 	payload_len = len;
 	if (type & QUIC_STREAM_BIT_LEN) {
 		if (!quic_get_var(&p, &len, &payload_len) || payload_len > len)
-			return -EINVAL;
+			return -EBADMSG;
 	}
 	/* rfc9000#section-19.8:
 	 *
@@ -1196,7 +1196,7 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 	    !quic_get_var(&p, &len, &delay) ||
 	    !quic_get_var(&p, &len, &count) ||
 	    !quic_get_var(&p, &len, &first_range))
-		return -EINVAL;
+		return -EBADMSG;
 
 	space = quic_pnspace(sk, level);
 	if ((s64)largest >= space->next_pn) {
@@ -1228,7 +1228,7 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 	for (i = 0; i < count; i++) {
 		if (!quic_get_var(&p, &len, &gap) ||
 		    !quic_get_var(&p, &len, &range))
-			return -EINVAL;
+			return -EBADMSG;
 		/* rfc9000#section-19.3.1:
 		 *
 		 * smallest = largest - ack_range;
@@ -1248,7 +1248,7 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 	    (!quic_get_var(&p, &len, &ecn_count[QUIC_ECN_ECT0]) ||
 	     !quic_get_var(&p, &len, &ecn_count[QUIC_ECN_ECT1]) ||
 	     !quic_get_var(&p, &len, &ecn_count[QUIC_ECN_CE])))
-		return -EINVAL;
+		return -EBADMSG;
 
 	max_pn_acked = space->max_pn_acked_seen;
 	quic_pnspace_reset_ecn_acked(space);
@@ -1277,7 +1277,7 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 	for (i = 0; i < count; i++) {
 		if (!quic_get_var(&gap_p, &gap_len, &gap) ||
 		    !quic_get_var(&gap_p, &gap_len, &range))
-			return -EINVAL;
+			return -EBADMSG;
 		if (gap + 2 > smallest || range > smallest - gap - 2) {
 			frame->errcode = QUIC_TRANSPORT_ERROR_FRAME_ENCODING;
 			return -EINVAL;
@@ -1343,9 +1343,11 @@ static int quic_frame_new_conn_id_process(struct sock *sk,
 		frame->errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
 		return -EINVAL;
 	}
-	if (!quic_get_var(&p, &len, &seqno) || seqno > U32_MAX ||
+	if (!quic_get_var(&p, &len, &seqno) ||
 	    !quic_get_var(&p, &len, &prior) ||
 	    !quic_get_int(&p, &len, &length, 1))
+		return -EBADMSG;
+	if (seqno > U32_MAX)
 		return -EINVAL;
 	/* rfc9000#section-19.15: a Length outside 1..20 or a Retire Prior To
 	 * greater than the Sequence Number is a FRAME_ENCODING_ERROR.
@@ -1355,7 +1357,7 @@ static int quic_frame_new_conn_id_process(struct sock *sk,
 		return -EINVAL;
 	}
 	if (length + QUIC_CONN_ID_TOKEN_LEN > len)
-		return -EINVAL;
+		return -EBADMSG;
 
 	memcpy(dcid.data, p, length);
 	dcid.len = (u8)length;
@@ -1440,7 +1442,7 @@ static int quic_frame_retire_conn_id_process(struct sock *sk,
 		return -EINVAL;
 	}
 	if (!quic_get_var(&p, &len, &seqno))
-		return -EINVAL;
+		return -EBADMSG;
 
 	if (QUIC_SKB_CB(frame->skb)->seqno == seqno) {
 		/* The sequence number specified in a RETIRE_CONNECTION_ID
@@ -1518,8 +1520,9 @@ static int quic_frame_new_token_process(struct sock *sk,
 		return -EINVAL;
 	}
 
-	if (!quic_get_var(&p, &len, &length) || length > len ||
-	    length > QUIC_TOKEN_MAX_LEN)
+	if (!quic_get_var(&p, &len, &length) || length > len)
+		return -EBADMSG;
+	if (length > QUIC_TOKEN_MAX_LEN)
 		return -EINVAL;
 	if (!length) {
 		/* rfc9000#section-19.7:
@@ -1606,7 +1609,7 @@ static int quic_frame_path_challenge_process(struct sock *sk,
 	int err;
 
 	if (len < QUIC_PATH_ENTROPY_LEN)
-		return -EINVAL;
+		return -EBADMSG;
 	/* rfc9000#section-19.17:
 	 *
 	 * The recipient of this frame MUST generate a PATH_RESPONSE frame
@@ -1648,7 +1651,7 @@ static int quic_frame_reset_stream_process(struct sock *sk,
 	if (!quic_get_var(&p, &len, &stream_id) ||
 	    !quic_get_var(&p, &len, &errcode) ||
 	    !quic_get_var(&p, &len, &finalsz))
-		return -EINVAL;
+		return -EBADMSG;
 
 	stream = quic_stream_get(streams, (s64)stream_id, MSG_QUIC_STREAM_NEW,
 				 quic_is_serv(sk), false, false, sock_net(sk),
@@ -1759,7 +1762,7 @@ static int quic_frame_stop_sending_process(struct sock *sk,
 
 	if (!quic_get_var(&p, &len, &stream_id) ||
 	    !quic_get_var(&p, &len, &errcode))
-		return -EINVAL;
+		return -EBADMSG;
 
 	stream = quic_stream_get(streams, (s64)stream_id, MSG_QUIC_STREAM_NEW,
 				 quic_is_serv(sk), true, false, sock_net(sk),
@@ -1817,7 +1820,7 @@ static int quic_frame_max_data_process(struct sock *sk,
 	u64 max_bytes;
 
 	if (!quic_get_var(&p, &len, &max_bytes))
-		return -EINVAL;
+		return -EBADMSG;
 
 	if (max_bytes > outq->max_bytes) {
 		/* Update only if the peer increases the allowed send data.
@@ -1845,7 +1848,7 @@ static int quic_frame_max_stream_data_process(struct sock *sk,
 
 	if (!quic_get_var(&p, &len, &stream_id) ||
 	    !quic_get_var(&p, &len, &max_bytes))
-		return -EINVAL;
+		return -EBADMSG;
 
 	stream = quic_stream_get(streams, (s64)stream_id, MSG_QUIC_STREAM_NEW,
 				 quic_is_serv(sk), true, false, sock_net(sk),
@@ -1899,7 +1902,7 @@ static int quic_frame_max_streams_uni_process(struct sock *sk,
 	u64 max;
 
 	if (!quic_get_var(&p, &len, &max))
-		return -EINVAL;
+		return -EBADMSG;
 
 	if (max > QUIC_MAX_STREAMS_LIMIT) {
 		/* rfc9000#section-19.11:
@@ -1952,7 +1955,7 @@ static int quic_frame_max_streams_bidi_process(struct sock *sk,
 	u64 max;
 
 	if (!quic_get_var(&p, &len, &max))
-		return -EINVAL;
+		return -EBADMSG;
 
 	/* Similar to quic_frame_max_streams_uni_process(), but applies to
 	 * bidirectional streams.
@@ -1990,13 +1993,13 @@ static int quic_frame_connection_close_process(struct sock *sk,
 	u32 len = frame->len;
 
 	if (!quic_get_var(&p, &len, &err_code))
-		return -EINVAL;
+		return -EBADMSG;
 	if (type == QUIC_FRAME_CONNECTION_CLOSE &&
 	    !quic_get_var(&p, &len, &ftype))
-		return -EINVAL;
+		return -EBADMSG;
 
 	if (!quic_get_var(&p, &len, &phrase_len) || phrase_len > len)
-		return -EINVAL;
+		return -EBADMSG;
 
 	/* Notify that the peer closed connection with error info. */
 	if (phrase_len) {
@@ -2039,7 +2042,7 @@ static int quic_frame_data_blocked_process(struct sock *sk,
 	int err;
 
 	if (!quic_get_var(&p, &len, &max_bytes))
-		return -EINVAL;
+		return -EBADMSG;
 
 	/* rfc9000#section-19.12:
 	 *
@@ -2080,7 +2083,7 @@ static int quic_frame_stream_data_blocked_process(struct sock *sk,
 
 	if (!quic_get_var(&p, &len, &stream_id) ||
 	    !quic_get_var(&p, &len, &max_bytes))
-		return -EINVAL;
+		return -EBADMSG;
 
 	stream = quic_stream_get(streams, (s64)stream_id, MSG_QUIC_STREAM_NEW,
 				 quic_is_serv(sk), false, false, sock_net(sk),
@@ -2134,7 +2137,7 @@ static int quic_frame_streams_blocked_uni_process(struct sock *sk,
 	int err;
 
 	if (!quic_get_var(&p, &len, &max))
-		return -EINVAL;
+		return -EBADMSG;
 	if (max > QUIC_MAX_STREAMS_LIMIT) {
 		/* rfc9000#section-19.14:
 		 *
@@ -2176,7 +2179,7 @@ static int quic_frame_streams_blocked_bidi_process(struct sock *sk,
 	int err;
 
 	if (!quic_get_var(&p, &len, &max))
-		return -EINVAL;
+		return -EBADMSG;
 	/* Follows the same processing logic as
 	 * quic_frame_streams_blocked_uni_process().
 	 */
@@ -2209,7 +2212,7 @@ static int quic_frame_path_response_process(struct sock *sk,
 	u32 len = frame->len;
 
 	if (len < QUIC_PATH_ENTROPY_LEN)
-		return -EINVAL;
+		return -EBADMSG;
 
 	/* Verify path challenge entropy. */
 	memcpy(entropy, frame->data, QUIC_PATH_ENTROPY_LEN);
@@ -2360,7 +2363,7 @@ static int quic_frame_datagram_process(struct sock *sk,
 	payload_len = frame->len;
 	if (type == QUIC_FRAME_DATAGRAM_LEN) {
 		if (!quic_get_var(&p, &len, &payload_len) || payload_len > len)
-			return -EINVAL;
+			return -EBADMSG;
 	}
 
 	/* rfc9221#section-3:
@@ -2777,6 +2780,11 @@ int quic_frame_process(struct sock *sk, struct quic_frame *frame, gfp_t gfp)
 				 __func__, type, level, ret);
 			cb->errframe = type;
 			cb->errcode = frame->errcode;
+			/* rfc9000#section-20.1: FRAME_ENCODING_ERROR: An
+			 * endpoint received a frame that was badly formatted.
+			 */
+			if (ret == -EBADMSG)
+				cb->errcode = QUIC_TRANSPORT_ERROR_FRAME_ENCODING;
 			return ret;
 		}
 		pr_debug("%s: done, type: %x, level: %d\n", __func__, type,
