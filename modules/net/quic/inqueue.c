@@ -137,7 +137,7 @@ static bool quic_inq_stream_tail(struct sock *sk, struct quic_stream *stream,
 	 */
 	overlap = stream->recv.offset - frame->offset;
 	if (overlap) { /* Drop overlapping prefix and fix memory accounting. */
-		quic_frame_rx_trim(frame, overlap);
+		quic_frame_rx_trim(frame, overlap, gfp);
 		quic_inq_data_rfree(overlap, sk);
 	}
 	stream->recv.offset += frame->bytes; /* Advance receive offset. */
@@ -414,7 +414,7 @@ static void quic_inq_handshake_tail(struct sock *sk, struct quic_frame *frame,
 
 	overlap = crypto->recv_offset - frame->offset;
 	if (overlap) {
-		quic_frame_rx_trim(frame, overlap);
+		quic_frame_rx_trim(frame, overlap, gfp);
 		quic_inq_data_rfree(overlap, sk);
 	}
 	crypto->recv_offset += frame->bytes;

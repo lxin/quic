@@ -1033,18 +1033,15 @@ quic_frame_streams_blocked_bidi_create(struct sock *sk, void *data, u16 type,
 	return frame;
 }
 
-/* Small payloads are copied: only the payload is charged to the socket, not
- * the skb truesize that a reference would pin.
- */
-#define QUIC_FRAME_RX_COPY_MAX	1024
-
 static struct quic_frame *quic_frame_rx_alloc(struct quic_frame *frame, u8 *p,
 					      u16 len, gfp_t gfp)
 {
 	struct quic_frame *nframe;
 
-	if (len <= QUIC_FRAME_RX_COPY_MAX &&
-	    (u32)len * 4 < frame->skb->truesize) {
+	/* Copy out if the payload uses < 1/4 of the skb; pinning the whole skb
+	 * while charging only the payload would let a peer bypass sk_rcvbuf.
+	 */
+	if ((u32)len * 4 < frame->skb->truesize) {
 		nframe = quic_frame_alloc(len, NULL, gfp);
 		if (nframe)
 			memcpy(nframe->data, p, len);
@@ -1055,6 +1052,37 @@ static struct quic_frame *quic_frame_rx_alloc(struct quic_frame *frame, u8 *p,
 	if (nframe)
 		nframe->skb = skb_get(frame->skb);
 	return nframe;
+}
+
+/* Drop an already-received prefix from an RX frame. A copied frame is shifted
+ * to stay at its kmalloc() base. An skb-backed frame advances into the shared
+ * data; once the remainder uses < 1/4 of the skb, copy it out and release the
+ * skb so a trimmed overlap cannot pin a whole skb charged as a few bytes.
+ */
+void quic_frame_rx_trim(struct quic_frame *frame, u16 overlap, gfp_t gfp)
+{
+	u16 len = frame->len - overlap;
+	u8 *data;
+
+	if (!frame->skb) {
+		memmove(frame->data, frame->data + overlap, len);
+		goto out;
+	}
+
+	frame->data += overlap;
+	if ((u32)len * 4 < frame->skb->truesize) {
+		data = kmalloc(len, gfp);
+		if (data) {
+			memcpy(data, frame->data, len);
+			consume_skb(frame->skb);
+			frame->skb = NULL;
+			frame->data = data;
+		}
+	}
+out:
+	frame->len -= overlap;
+	frame->bytes -= overlap;
+	frame->offset += overlap;
 }
 
 static int quic_frame_crypto_process(struct sock *sk, struct quic_frame *frame,
