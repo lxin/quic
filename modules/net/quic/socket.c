@@ -675,24 +675,6 @@ static int quic_connect(struct sock *sk, struct sockaddr *addr, int addr_len)
 	if (err)
 		goto out;
 
-	/* Set destination address and resolve route (may also auto-set source
-	 * address).
-	 */
-	quic_path_set_daddr(paths, 0, &a);
-	__sk_dst_reset(sk);
-	err = quic_packet_route(sk);
-	if (err)
-		goto out;
-	quic_set_sk_addr(sk, &a, false);
-
-	sa = quic_path_saddr(paths, 0);
-	if (!sa->v4.sin_port) { /* Auto-bind if not already bound. */
-		err = quic_path_bind(sk, paths, 0);
-		if (err)
-			goto out;
-	}
-	quic_set_sk_addr(sk, sa, true);
-
 	/* Generate and add destination and source connection IDs. */
 	quic_conn_id_generate(&conn_id);
 	err = quic_conn_id_add(dest, &conn_id, 0, NULL, gfp);
@@ -705,6 +687,24 @@ static int quic_connect(struct sock *sk, struct sockaddr *addr, int addr_len)
 	if (err)
 		goto free;
 	active = quic_conn_id_active(dest);
+
+	/* Set destination address and resolve route (may also auto-set source
+	 * address).
+	 */
+	quic_path_set_daddr(paths, 0, &a);
+	__sk_dst_reset(sk);
+	err = quic_packet_config(sk, QUIC_CRYPTO_APP, 0);
+	if (err)
+		goto free;
+	quic_set_sk_addr(sk, &a, false);
+
+	sa = quic_path_saddr(paths, 0);
+	if (!sa->v4.sin_port) { /* Auto-bind if not already bound. */
+		err = quic_path_bind(sk, paths, 0);
+		if (err)
+			goto free;
+	}
+	quic_set_sk_addr(sk, sa, true);
 
 	/* Install initial encryption keys for handshake. */
 	err = quic_crypto_set_cipher(crypto, TLS_CIPHER_AES_GCM_128);
@@ -1825,15 +1825,6 @@ static int quic_accept_sock_setup(struct sock *sk,
 	quic_set_sk_addr(sk, &req->daddr, true);
 
 	lock_sock_nested(sk, SINGLE_DEPTH_NESTING);
-	/* Set destination address and resolve route (may also auto-set source
-	 * address).
-	 */
-	quic_path_set_daddr(paths, 0, &req->saddr);
-	err = quic_packet_route(sk);
-	if (err)
-		goto out;
-	quic_set_sk_addr(sk, &req->saddr, false);
-
 	/* Generate and add destination and source connection IDs. */
 	quic_conn_id_generate(&conn_id);
 	err = quic_conn_id_add(quic_source(sk), &conn_id, 0, sk, gfp);
@@ -1842,6 +1833,15 @@ static int quic_accept_sock_setup(struct sock *sk,
 	err = quic_conn_id_add(quic_dest(sk), &req->scid, 0, NULL, gfp);
 	if (err)
 		goto out;
+
+	/* Set destination address and resolve route (may also auto-set source
+	 * address).
+	 */
+	quic_path_set_daddr(paths, 0, &req->saddr);
+	err = quic_packet_config(sk, QUIC_CRYPTO_APP, 0);
+	if (err)
+		goto out;
+	quic_set_sk_addr(sk, &req->saddr, false);
 
 	/* Install initial encryption keys for handshake. */
 	err = quic_crypto_set_cipher(crypto, TLS_CIPHER_AES_GCM_128);
@@ -2202,10 +2202,10 @@ static int quic_sock_connection_migrate(struct sock *sk, struct sockaddr *addr,
 	}
 	/* Set path 1 destination addr same as path 0 and configure routing. */
 	quic_path_set_daddr(paths, 1, quic_path_daddr(paths, 0));
-	if (quic_packet_config(sk, QUIC_CRYPTO_APP, 1)) {
-		err = -EINVAL;
+	__sk_dst_reset(sk);
+	err = quic_packet_config(sk, QUIC_CRYPTO_APP, 1);
+	if (err)
 		goto err;
-	}
 	/* Start connection migration using new path. */
 	err = quic_outq_probe_path_alt(sk, false, GFP_KERNEL);
 	if (err)

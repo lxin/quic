@@ -1606,11 +1606,11 @@ void quic_outq_set_param(struct sock *sk, struct quic_transport_param *p)
 	outq->max_bytes = outq->max_data;
 	cong->max_ack_delay = outq->max_ack_delay;
 
-	/* max_datagram_frame_size or max_udp_payload_size changed; reset
-	 * socket route so quic_packet_route() recalculates MSS.
+	/* max_datagram_frame_size or max_udp_payload_size changed; reset the
+	 * route so quic_packet_config() recalculates the MSS.
 	 */
 	__sk_dst_reset(sk);
-	quic_packet_route(sk);
+	quic_packet_config(sk, QUIC_CRYPTO_APP, 0);
 }
 
 /* Populate transport parameters from outqueue. */
