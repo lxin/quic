@@ -245,6 +245,29 @@ static struct quic_frame_frag *quic_frame_frag_alloc(u16 len)
 	return frag;
 }
 
+static void quic_frame_frag_add(struct quic_frame *frame,
+				struct quic_frame_frag *frag)
+{
+	if (frame->flist) {
+		frag->next = frame->flist->next;
+		frame->flist->next = frag;
+	} else {
+		frag->next = frag;
+	}
+	frame->flist = frag;
+}
+
+static void quic_frame_frags_free(struct quic_frame *frame)
+{
+	struct quic_frame_frag *head = frame->flist->next, *frag = head, *next;
+
+	do {
+		next = frag->next;
+		kfree(frag);
+		frag = next;
+	} while (frag != head);
+}
+
 /* rfc9000#section-19.8:
  *
  * STREAM Frame {
@@ -328,7 +351,7 @@ quic_frame_stream_create(struct sock *sk, void *data, u16 type, gfp_t gfp)
 			kfree(frag);
 			return ERR_PTR(-EFAULT);
 		}
-		frame->flist = frag;
+		quic_frame_frag_add(frame, frag);
 	}
 
 	/* Encode STREAM frame header. */
@@ -2870,8 +2893,6 @@ out:
 
 static void quic_frame_free(struct quic_frame *frame)
 {
-	struct quic_frame_frag *frag, *next;
-
 	/* Handle RX stream/crypto/dgram frames. Use !frame->type to detect RX,
 	 * since frame->skb shares a union with frame->flist, used only on TX.
 	 */
@@ -2880,10 +2901,8 @@ static void quic_frame_free(struct quic_frame *frame)
 		goto out;
 	}
 
-	for (frag = frame->flist; frag; frag = next) {
-		next = frag->next;
-		kfree(frag);
-	}
+	if (frame->flist)
+		quic_frame_frags_free(frame);
 	kfree(frame->data);
 out:
 	kmem_cache_free(quic_frame_cachep, frame);
@@ -2906,8 +2925,8 @@ int quic_frame_stream_append(struct sock *sk, struct quic_frame *frame,
 			     struct quic_msginfo *info, bool pack)
 {
 	struct quic_stream *stream = info->stream;
-	struct quic_frame_frag *frag, *pos;
 	u64 msg_len, wspace, offset = 0;
+	struct quic_frame_frag *frag;
 	u32 max_frame_len, hlen = 1;
 	u16 type = frame->type;
 	u8 *p, nodelay = 0;
@@ -2956,14 +2975,7 @@ int quic_frame_stream_append(struct sock *sk, struct quic_frame *frame,
 			kfree(frag);
 			return -EFAULT;
 		}
-		if (frame->flist) {
-			pos = frame->flist;
-			while (pos->next)
-				pos = pos->next;
-			pos->next = frag;
-		} else {
-			frame->flist = frag;
-		}
+		quic_frame_frag_add(frame, frag);
 	}
 
 	/* Update stream data header and frame fields. */
