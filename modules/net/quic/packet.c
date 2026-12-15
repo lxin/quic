@@ -1215,6 +1215,24 @@ static void quic_packet_local_close(struct sock *sk, u32 errcode, gfp_t gfp)
 	quic_set_state(sk, QUIC_SS_CLOSED);
 }
 
+/* A packet number is never reused, so a duplicate was made by the network
+ * and its frames were already handled.  Acknowledge it again only if it is
+ * ack-eliciting.
+ *
+ * rfc9000#section-13.2.1: An endpoint MUST NOT send a non-ack-eliciting
+ * packet in response to a non-ack-eliciting packet.
+ */
+static bool quic_packet_dup_ack_eliciting(struct sk_buff *skb,
+					  struct quic_packet *packet)
+{
+	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
+
+	return quic_frame_has_ack_eliciting(skb->data + cb->number_offset +
+					    cb->number_len,
+					    cb->length - cb->number_len -
+					    quic_packet_taglen(packet));
+}
+
 static int quic_packet_stateless_reset_process(struct sock *sk,
 					       struct sk_buff *skb, gfp_t gfp)
 {
@@ -1761,8 +1779,10 @@ static int quic_packet_handshake_process(struct sock *sk, struct sk_buff *skb,
 		cong->time = cb->time;
 		err = quic_pnspace_check(space, cb->number);
 		if (err) {
-			if (err > 0) { /* ACK if PN already marked. */
-				packet->ack_eliciting = 1;
+			if (err > 0) { /* ACK again only if ack-eliciting. */
+				packet->ack_eliciting =
+					quic_packet_dup_ack_eliciting(skb,
+								      packet);
 				goto skip;
 			}
 			QUIC_INC_STATS(net, QUIC_MIB_PKT_INVNUMDROP);
@@ -2208,8 +2228,9 @@ static int quic_packet_app_process(struct sock *sk, struct sk_buff *skb,
 	quic_cong(sk)->time = cb->time;
 	err = quic_pnspace_check(space, cb->number);
 	if (err) {
-		if (err > 0) { /* ACK if PN already marked. */
-			packet->ack_eliciting = 1;
+		if (err > 0) { /* ACK again only if ack-eliciting. */
+			packet->ack_eliciting =
+				quic_packet_dup_ack_eliciting(skb, packet);
 			goto out;
 		}
 		/* Drop if packet number is outside ACK tracking range. */

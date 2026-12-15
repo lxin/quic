@@ -229,3 +229,4 @@ void quic_frame_ack(struct sock *sk, struct quic_frame *frame, gfp_t gfp);
 
 bool quic_frame_retransmittable(u16 type);
 bool quic_frame_ack_eliciting(u16 type);
+bool quic_frame_has_ack_eliciting(u8 *p, u32 len);

@@ -2713,6 +2713,49 @@ bool quic_frame_ack_eliciting(u16 type)
 	return !(quic_frame_ops[type].frame_attr & QUIC_A_N);
 }
 
+/* Whether a decrypted packet payload holds an ack-eliciting frame, without
+ * processing the frames.  Only ACK, PADDING and CONNECTION_CLOSE frames are
+ * not ack-eliciting, so those are skipped and any other type, unknown ones
+ * included, answers true.  A payload that cannot be decoded answers false.
+ */
+bool quic_frame_has_ack_eliciting(u8 *p, u32 len)
+{
+	u64 type, count, v;
+
+	while (len) {
+		if (!quic_get_var(&p, &len, &type))
+			return false;
+		if (type > QUIC_FRAME_MAX || quic_frame_ack_eliciting(type))
+			return true;
+		if (type == QUIC_FRAME_PADDING)
+			continue;
+		if (quic_frame_sack(type)) {
+			if (!quic_get_var(&p, &len, &v) || /* Largest Ack */
+			    !quic_get_var(&p, &len, &v) || /* Ack Delay */
+			    !quic_get_var(&p, &len, &count) ||
+			    !quic_get_var(&p, &len, &v))   /* First Range */
+				return false;
+			/* Gap and Range pairs, then three ECN counts.  Each
+			 * varint takes a byte at least, so len bounds this.
+			 */
+			count = count * 2 + (type == QUIC_FRAME_ACK_ECN ? 3 : 0);
+			while (count--)
+				if (!quic_get_var(&p, &len, &v))
+					return false;
+			continue;
+		}
+		/* CONNECTION_CLOSE: Error Code, Frame Type, Reason Phrase. */
+		if (!quic_get_var(&p, &len, &v) ||
+		    (type == QUIC_FRAME_CONNECTION_CLOSE &&
+		     !quic_get_var(&p, &len, &v)) ||
+		    !quic_get_var(&p, &len, &v) || v > len)
+			return false;
+		p += v;
+		len -= v;
+	}
+	return false;
+}
+
 void quic_frame_ack(struct sock *sk, struct quic_frame *frame, gfp_t gfp)
 {
 	quic_frame_ops[frame->type].frame_ack(sk, frame, gfp);
