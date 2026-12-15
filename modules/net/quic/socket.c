@@ -2501,7 +2501,8 @@ static int quic_sock_set_crypto_secret(struct sock *sk, void *kopt, u32 len)
 	}
 
 	crypto = quic_crypto(sk, s.level);
-	if ((s.send ? crypto->send_ready : crypto->recv_ready)) {
+	if (crypto->discarded ||
+	    (s.send ? crypto->send_ready : crypto->recv_ready)) {
 		memzero_explicit(s.secret, sizeof(s.secret));
 		return -EINVAL;
 	}
