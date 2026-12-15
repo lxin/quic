@@ -2056,6 +2056,8 @@ static int quic_sock_set_connection_id(struct sock *sk, void *kopt, u32 len)
 		 */
 		if (info.active < quic_conn_id_number(active))
 			return -EINVAL;
+		if (info.active > quic_conn_id_last_number(id_set))
+			return -EINVAL;
 		/* The active ID must not fall in the retirement range;
 		 * otherwise the transmit loop would free it.
 		 */
