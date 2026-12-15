@@ -1714,6 +1714,7 @@ static int quic_packet_handshake_process(struct sock *sk, struct sk_buff *skb,
 	struct quic_crypto *crypto;
 	struct quic_pnspace *space;
 	struct udphdr *uh;
+	s64 prev_max_pn;
 	int err = 0;
 
 	if (cb->errcode) /* Re-entered after backlog scheduling. */
@@ -1816,6 +1817,7 @@ static int quic_packet_handshake_process(struct sock *sk, struct sk_buff *skb,
 		/* Use packet arrival time as current (may be from backlog). */
 		space->time = cb->time;
 		cong->time = cb->time;
+		prev_max_pn = space->max_pn_seen;
 		err = quic_pnspace_check(space, cb->number);
 		if (err) {
 			if (err > 0) { /* ACK if PN already marked. */
@@ -1901,7 +1903,11 @@ skip:
 		if (!packet->ack_eliciting)
 			goto next; /* No ACK-eliciting frame: skip ACK. */
 
-		if (packet->ack_immediate || cb->number < space->max_pn_seen)
+		/* rfc9000#section-13.2.1: ACK at once if out of order - below
+		 * the highest PN, or above it past next expected one (a gap).
+		 */
+		if (packet->ack_immediate || cb->number < space->max_pn_seen ||
+		    cb->number > prev_max_pn + 1)
 			ack_immediate = true;
 
 		/* On server, don't arm ACK timer for Initial; next handshake
@@ -2030,7 +2036,7 @@ static void quic_packet_path_alt_process(struct sock *sk, struct sk_buff *skb,
 
 /* Final processing steps for a 1-RTT QUIC packet. */
 static int quic_packet_app_process_done(struct sock *sk, struct sk_buff *skb,
-					gfp_t gfp)
+					s64 prev_max_pn, gfp_t gfp)
 {
 	struct quic_pnspace *space = quic_pnspace(sk, QUIC_CRYPTO_APP);
 	struct quic_stream_table *streams = quic_streams(sk);
@@ -2075,8 +2081,11 @@ static int quic_packet_app_process_done(struct sock *sk, struct sk_buff *skb,
 	if (!packet->ack_eliciting)
 		goto out; /* No ACK-eliciting frame: skip ACK. */
 
+	/* rfc9000#section-13.2.1: ACK at once if out of order - below the
+	 * highest PN, or above it past next expected one (a gap).
+	 */
 	if (packet->ack_immediate || cb->number < space->max_pn_seen ||
-	    cb->path) {
+	    cb->number > prev_max_pn + 1 || cb->path) {
 		space->need_sack = 1; /* ACK needed for this packet space. */
 		space->sack_path = cb->path; /* ACK on same path as packet. */
 		space->sack_pending = 0;
@@ -2110,6 +2119,7 @@ static int quic_packet_app_process(struct sock *sk, struct sk_buff *skb,
 	struct net *net = sock_net(sk);
 	struct quic_frame frame = {};
 	u8 taglen, key_phase;
+	s64 prev_max_pn;
 	int err = 0;
 
 	if (cb->errcode) /* Re-entered after backlog scheduling. */
@@ -2237,6 +2247,7 @@ static int quic_packet_app_process(struct sock *sk, struct sk_buff *skb,
 	/* Use packet arrival time as current (may be from backlog). */
 	space->time = cb->time;
 	quic_cong(sk)->time = cb->time;
+	prev_max_pn = space->max_pn_seen;
 	err = quic_pnspace_check(space, cb->number);
 	if (err) {
 		if (err > 0) { /* ACK if PN already marked. */
@@ -2282,7 +2293,7 @@ static int quic_packet_app_process(struct sock *sk, struct sk_buff *skb,
 	quic_pnspace_inc_ecn_local(space, quic_get_msg_ecn(skb));
 
 out:
-	return quic_packet_app_process_done(sk, skb, gfp);
+	return quic_packet_app_process_done(sk, skb, prev_max_pn, gfp);
 
 err:
 	return quic_packet_process_error(sk, skb, err);
