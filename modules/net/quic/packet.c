@@ -2354,6 +2354,17 @@ static void quic_packet_deferred_work(struct work_struct *work)
 
 #define QUIC_MAX_ECN_PROBES	3
 
+static u8 *quic_packet_put_frags(u8 *p, struct quic_frame *frame)
+{
+	struct quic_frame_frag *head = frame->flist->next, *frag = head;
+
+	do {
+		p = quic_put_data(p, frag->data, frag->dlen);
+		frag = frag->next;
+	} while (frag != head);
+	return p;
+}
+
 static void quic_packet_pack_frames(struct sock *sk, struct sk_buff *skb,
 				    struct quic_packet_sent *sent, u16 off)
 {
@@ -2363,7 +2374,6 @@ static void quic_packet_pack_frames(struct sock *sk, struct sk_buff *skb,
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
 	struct quic_frame *frame, *next;
 	u64 now = quic_ktime_get_us();
-	struct quic_frame_frag *frag;
 	struct quic_pnspace *space;
 	u8 *p = skb->data + off;
 	s64 number;
@@ -2384,8 +2394,8 @@ static void quic_packet_pack_frames(struct sock *sk, struct sk_buff *skb,
 		list_del(&frame->list);
 		/* Write main frame data and appended fragments. */
 		p = quic_put_data(p, frame->data, frame->dlen);
-		for (frag = frame->flist; frag; frag = frag->next)
-			p = quic_put_data(p, frag->data, frag->dlen);
+		if (frame->flist)
+			p = quic_packet_put_frags(p, frame);
 		pr_debug("%s: num=%llu type=%u len=%u frame_len=%u level=%u\n",
 			 __func__, number, frame->type, skb->len, frame->len,
 			 packet->level);

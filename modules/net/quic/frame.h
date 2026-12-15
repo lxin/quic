@@ -105,7 +105,7 @@ struct quic_frame_frag {
 
 struct quic_frame {
 	union {
-		struct quic_frame_frag *flist; /* TX: list of data fragments */
+		struct quic_frame_frag *flist; /* TX: frag list, circular */
 		struct sk_buff *skb;           /* RX: skb with raw frame data */
 	};
 	struct quic_stream *stream; /* Stream related to this frame */
