@@ -133,7 +133,7 @@ struct quic_frame {
 	u8  transmitted:1;   /* Frame is in the transmitted queue */
 	u8  stream_fin:1;    /* Frame includes FIN flag for stream */
 	u8  nodelay:1;       /* Frame bypasses Nagle's algorithm for sending */
-	u8  dgram:1;         /* Frame represents a datagram message (RX only) */
+	u8  dgram:1;         /* Frame represents a datagram message */
 	u8  event:1;         /* Frame represents an event (RX only) */
 	u8  path:1;          /* Path index used to send this frame */
 	u8  last:1;          /* No frame can be appended after this one */
@@ -187,7 +187,7 @@ static inline bool quic_frame_recv_ctrl(u16 type)
  */
 static inline int quic_frame_size(struct quic_frame *frame)
 {
-	if (!frame->bytes && !frame->stream_fin)
+	if (!frame->bytes && !frame->stream_fin && !frame->dgram)
 		return 0;
 	return frame->bytes + sizeof(*frame);
 }
