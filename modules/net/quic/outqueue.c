@@ -778,9 +778,9 @@ static void quic_outq_path_confirm(struct sock *sk, u8 level, s64 largest,
  * congestion control and RTT measurements, removes acknowledged packets from
  * tracking, and adjusts send window and pacing accordingly.
  */
-void quic_outq_transmitted_sack(struct sock *sk, u8 level, s64 largest,
-				s64 smallest, s64 ack_largest, u32 ack_delay,
-				u64 *ack_largest_time, gfp_t gfp)
+void quic_outq_transmitted_sack(struct sock *sk, u8 level,
+				struct quic_ack_range *ranges, int nr,
+				u32 ack_delay, u64 *largest_time, gfp_t gfp)
 {
 	struct quic_pnspace *space = quic_pnspace(sk, level);
 	struct quic_crypto *crypto = quic_crypto(sk, level);
@@ -789,22 +789,27 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level, s64 largest,
 	struct quic_packet_sent *sent, *prev;
 	struct list_head *head;
 	u32 acked = 0;
+	int i;
 
-	quic_outq_path_confirm(sk, level, largest, smallest, gfp);
-	pr_debug("%s: largest: %llu, smallest: %llu\n", __func__, largest,
-		 smallest);
+	/* Confirm a PLPMTUD probe per range. */
+	for (i = 0; i < nr; i++)
+		quic_outq_path_confirm(sk, level, ranges[i].largest,
+				       ranges[i].smallest, gfp);
 
-	/* Iterate backwards over sent packets to efficiently process newly
-	 * ACKed packets.
+	/* List and ranges are both descending; walk the list once, advancing
+	 * through the ranges instead of rescanning per range.
 	 */
 	head = &outq->packet_sent_list;
+	i = 0;
 	list_for_each_entry_safe_reverse(sent, prev, head, list) {
 		if (level != sent->level)
 			continue;
-		if (sent->number > largest)
-			continue;
-		if (sent->number < smallest)
-			break;
+		while (i < nr && sent->number < ranges[i].smallest)
+			i++; /* skip ranges above this packet */
+		if (i == nr)
+			break; /* below all ranges */
+		if (sent->number > ranges[i].largest)
+			continue; /* in a gap */
 
 		outq->inflight -= sent->len;
 		space->inflight -= sent->len;
@@ -824,11 +829,11 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level, s64 largest,
 			quic_pnspace_inc_ecn_acked(space, sent->ecn);
 		}
 
-		if (sent->number == ack_largest) {
+		if (sent->number == ranges[0].largest) {
 			/* Update RTT if largest acknowledged is newly ACKed. */
 			quic_cong_rtt_update(cong, sent->sent_time, ack_delay);
-			if (ack_largest_time)
-				*ack_largest_time = sent->sent_time;
+			if (largest_time)
+				*largest_time = sent->sent_time;
 
 			/* These two values derived from cong.pto. */
 			space->max_time_limit = cong->pto * 2;

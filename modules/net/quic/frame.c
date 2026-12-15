@@ -1186,13 +1186,15 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 				  u16 type, gfp_t gfp)
 {
 	u64 largest, smallest, first_range, range, delay, count, gap, i;
-	u8 *gap_p, *p = frame->data, level = frame->level;
+	struct quic_ack_range ranges[QUIC_PN_MAP_MAX_GABS + 1];
+	u8 *p = frame->data, level = frame->level;
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_cong *cong = quic_cong(sk);
-	u32 gap_len, len = frame->len;
 	u64 ecn_count[QUIC_ECN_MAX];
 	struct quic_pnspace *space;
 	s64 max_pn_acked, time = 0;
+	u32 len = frame->len;
+	int nr = 0;
 
 	if (!quic_get_var(&p, &len, &largest) ||
 	    !quic_get_var(&p, &len, &delay) ||
@@ -1224,9 +1226,10 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 		return -EINVAL;
 	}
 
-	gap_p = p;
-	gap_len = len;
 	smallest = largest - first_range;
+	ranges[nr].largest = (s64)largest;
+	ranges[nr].smallest = (s64)smallest;
+	nr++;
 	for (i = 0; i < count; i++) {
 		if (!quic_get_var(&p, &len, &gap) ||
 		    !quic_get_var(&p, &len, &range))
@@ -1243,7 +1246,14 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 			frame->errcode = QUIC_TRANSPORT_ERROR_FRAME_ENCODING;
 			return -EINVAL;
 		}
-		smallest = smallest - gap - 2 - range;
+		largest = smallest - gap - 2;
+		smallest = largest - range;
+		/* Bound work to the first QUIC_PN_MAP_MAX_GABS gaps. */
+		if (nr <= QUIC_PN_MAP_MAX_GABS) {
+			ranges[nr].largest = (s64)largest;
+			ranges[nr].smallest = (s64)smallest;
+			nr++;
+		}
 	}
 
 	if (type == QUIC_FRAME_ACK_ECN &&
@@ -1255,7 +1265,6 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 	max_pn_acked = space->max_pn_acked_seen;
 	quic_pnspace_reset_ecn_acked(space);
 
-	smallest = largest - first_range;
 	/* Adjust by the ACK delay exponent, capping to avoid shift/u32
 	 * overflow; an overlarge delay is dropped by the RTT update.
 	 */
@@ -1271,27 +1280,9 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 	 */
 	cong->window_limited = outq->inflight + cong->mss > outq->window;
 
-	/* ACK transmitted packets within [smallest, largest] range. */
-	quic_outq_transmitted_sack(sk, level, (s64)largest, (s64)smallest,
-				   (s64)largest, delay, &time, gfp);
-	quic_pnspace_set_max_pn_acked_seen(space, (s64)largest);
-
-	for (i = 0; i < count; i++) {
-		if (!quic_get_var(&gap_p, &gap_len, &gap) ||
-		    !quic_get_var(&gap_p, &gap_len, &range))
-			return -EBADMSG;
-		if (gap + 2 > smallest || range > smallest - gap - 2) {
-			frame->errcode = QUIC_TRANSPORT_ERROR_FRAME_ENCODING;
-			return -EINVAL;
-		}
-		largest = smallest - gap - 2;
-		smallest = largest - range;
-		/* Only process first QUIC_PN_MAP_MAX_GABS to limit resources */
-		if (i >= QUIC_PN_MAP_MAX_GABS)
-			break;
-		quic_outq_transmitted_sack(sk, level, (s64)largest,
-					   (s64)smallest, -1, 0, NULL, gfp);
-	}
+	/* ACK all parsed ranges in one pass. */
+	quic_outq_transmitted_sack(sk, level, ranges, nr, delay, &time, gfp);
+	quic_pnspace_set_max_pn_acked_seen(space, ranges[0].largest);
 
 	if (type != QUIC_FRAME_ACK_ECN) {
 		/* ECN-marked packets acknowledged without ECN counts; skip

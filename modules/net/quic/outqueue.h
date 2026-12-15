@@ -11,6 +11,12 @@
 #define QUIC_MAX_ACK_DELAY_EXPONENT	20
 #define QUIC_DEF_ACK_DELAY_EXPONENT	3
 
+/* One ACK range [smallest, largest]. */
+struct quic_ack_range {
+	s64 largest;
+	s64 smallest;
+};
+
 struct quic_outqueue {
 	/* Sent packets, for ACK + loss detection */
 	struct list_head packet_sent_list;
@@ -99,9 +105,9 @@ int quic_outq_stream_append(struct sock *sk, struct quic_msginfo *info,
 int quic_outq_probe_path_alt(struct sock *sk, bool cork, gfp_t gfp);
 int quic_outq_transmit(struct sock *sk, gfp_t gfp);
 
-void quic_outq_transmitted_sack(struct sock *sk, u8 level, s64 largest,
-				s64 smallest, s64 ack_largest, u32 ack_delay,
-				u64 *ack_largest_time, gfp_t gfp);
+void quic_outq_transmitted_sack(struct sock *sk, u8 level,
+				struct quic_ack_range *ranges, int nr,
+				u32 ack_delay, u64 *largest_time, gfp_t gfp);
 void quic_outq_packet_sent_tail(struct sock *sk, struct quic_packet_sent *info);
 void quic_outq_transmitted_tail(struct sock *sk, struct quic_frame *frame);
 
