@@ -1728,8 +1728,8 @@ static int quic_frame_reset_stream_process(struct sock *sk,
 	quic_inq_list_purge(sk, &inq->early_list, stream);
 	quic_inq_list_purge(sk, &inq->recv_list, stream);
 
-	/* Purge stream receive control frames, e.g. MAX_STREAM_DATA and
-	 * STOP_SENDING.
+	/* Purge receive control frames (MAX_STREAM_DATA, STOP_SENDING) for the
+	 * reset stream; a pending RESET_STREAM of ours is kept by the purge.
 	 */
 	quic_outq_list_purge(sk, &outq->transmitted_list, stream);
 	quic_outq_list_purge(sk, &outq->control_list, stream);
