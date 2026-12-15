@@ -641,12 +641,15 @@ void quic_udp_conf_init(struct sock *sk, struct udp_port_cfg *conf,
 int quic_flow_route(struct sock *sk, union quic_addr *da, union quic_addr *sa,
 		    struct flowi *fl)
 {
-	/* Exempt only an IPv6 wildcard source: its dual-stack tunnel socket
-	 * can reach either family. An IPv4 wildcard stays tied to its AF_INET
-	 * socket and must not serve an IPv6 destination.
+	/* Reject an unroutable destination: a family of 0 (an unbound path)
+	 * would dispatch to the IPv6 route and NULL-deref inet6_sk() on an
+	 * AF_INET socket; a bound source of a different family cannot route
+	 * it, except an IPv6 wildcard whose dual-stack socket reaches either
+	 * family.
 	 */
-	if (sa->sa.sa_family && da->sa.sa_family != sa->sa.sa_family &&
-	    !(sa->sa.sa_family == AF_INET6 && quic_v6_is_any_addr(sa)))
+	if (!da->sa.sa_family ||
+	    (sa->sa.sa_family && sa->sa.sa_family != da->sa.sa_family &&
+	     !(sa->sa.sa_family == AF_INET6 && quic_v6_is_any_addr(sa))))
 		return -EINVAL;
 
 	return quic_af_ipv4(da) ? quic_v4_flow_route(sk, da, sa, fl) :
