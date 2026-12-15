@@ -2792,8 +2792,10 @@ int quic_packet_route(struct sock *sk)
 		     QUIC_PATH_MIN_PMTU, QUIC_PATH_MAX_PMTU);
 	quic_packet_mss_update(sk, pmtu - packet->hlen);
 
-	quic_path_pl_reset(paths);
-	quic_timer_reset(sk, QUIC_TIMER_PMTU, paths->plpmtud_interval);
+	if (!quic_is_listen(sk)) {
+		quic_path_pl_reset(paths);
+		quic_timer_reset(sk, QUIC_TIMER_PMTU, paths->plpmtud_interval);
+	}
 	return 0;
 }
 
