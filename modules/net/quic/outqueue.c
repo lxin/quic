@@ -1628,16 +1628,17 @@ void quic_outq_list_purge(struct sock *sk, struct list_head *head,
 			if (frame->stream != stream)
 				continue;
 			/* Purge the frames only after the corresponding stream
-			 * side closes.
+			 * side closes. An unacked RESET_STREAM must survive
+			 * until its own ack, so a peer reset cannot drop it.
 			 */
 			if (quic_frame_recv_ctrl(frame->type)) {
 				if (stream->recv.state <
 				    QUIC_STREAM_RECV_STATE_RECVD)
 					continue;
-			} else {
-				if (stream->send.state <
-				    QUIC_STREAM_SEND_STATE_RECVD)
-					continue;
+			} else if (stream->send.state <
+				   QUIC_STREAM_SEND_STATE_RECVD ||
+				   frame->type == QUIC_FRAME_RESET_STREAM) {
+				continue;
 			}
 		}
 
