@@ -853,8 +853,8 @@ out:
 	spin_unlock_bh(&head->lock);
 }
 
-static inline void quic_copy_common(void *dst, size_t dlen, const void *src,
-				    size_t slen)
+static void quic_copy_common(void *dst, size_t dlen, const void *src,
+			     size_t slen)
 {
 	size_t len = min_t(size_t, dlen, slen);
 
