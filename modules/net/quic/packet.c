@@ -1886,6 +1886,7 @@ skip:
 		}
 next:
 		err = 0;
+		cb->sync = 0; /* Re-derive sync crypto per coalesced packet. */
 		cb->resume = 0; /* Clear resume for next decryption */
 		/* Reset to mark header decryption incomplete. */
 		cb->number_len = 0;
