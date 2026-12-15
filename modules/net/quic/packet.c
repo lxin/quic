@@ -2179,6 +2179,14 @@ static int quic_packet_app_process(struct sock *sk, struct sk_buff *skb,
 			return err;
 		}
 		QUIC_INC_STATS(net, QUIC_MIB_PKT_DECDROP);
+		/* rfc9000#section-10.3.1:
+		 *
+		 * The comparison MUST be performed when the first packet in
+		 * an incoming datagram either cannot be associated with a
+		 * connection or cannot be decrypted.
+		 */
+		if (!quic_packet_stateless_reset_process(sk, skb, gfp))
+			return 0;
 		goto err;
 	}
 	if (cb->key_update) {
