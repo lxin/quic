@@ -1567,6 +1567,7 @@ static int quic_packet_handshake_header_process(struct sock *sk,
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
 	bool is_serv = quic_is_serv(sk);
 	u32 len = skb->len, version;
+	struct quic_crypto *crypto;
 	struct quic_data token;
 	u64 length;
 	int err;
@@ -1587,12 +1588,14 @@ static int quic_packet_handshake_header_process(struct sock *sk,
 	/* Read Packet Type. */
 	type = quic_packet_version_get_type(version, type);
 	if (version != packet->version) {
-		/* Version negotiation is already complete on this non-listen
-		 * socket; skip the packet if the negotiated version is
-		 * unsupported.
+		/* Adopt a compatible version only until Handshake keys confirm
+		 * it; otherwise a forged Initial could repoint keys and version
+		 * with no restore when its payload fails to decrypt.
 		 */
+		crypto = quic_crypto(sk, QUIC_CRYPTO_HANDSHAKE);
 		if (type != QUIC_PACKET_INITIAL ||
-		    !quic_packet_compatible_versions(version))
+		    !quic_packet_compatible_versions(version) ||
+		    crypto->recv_ready || crypto->discarded)
 			return -EINVAL;
 		if (quic_packet_deferred_schedule(skb))
 			return -EINPROGRESS;
