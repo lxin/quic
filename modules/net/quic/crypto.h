@@ -59,6 +59,7 @@ struct quic_crypto {
 	u8 key_derived:1;  /* Key derived for the key update */
 	u8 send_ready:1;   /* TX encryption context is initialized */
 	u8 recv_ready:1;   /* RX decryption context is initialized */
+	u8 discarded:1;    /* Keys were discarded; must not be reinstalled */
 	u8 key_phase:1;    /* Current key phase being used (0 or 1) */
 
 	u64 send_offset; /* Number of handshake bytes sent by user */
@@ -74,6 +75,7 @@ static inline void quic_crypto_discard(struct quic_crypto *crypto)
 {
 	crypto->recv_ready = 0;
 	crypto->send_ready = 0;
+	crypto->discarded = 1;
 }
 
 /* Check if the TX count is within a 1/4 margin of the cipher's confidentiality

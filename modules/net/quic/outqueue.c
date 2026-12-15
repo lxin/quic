@@ -910,14 +910,14 @@ static void quic_outq_control_list_purge(struct sock *sk, u8 level)
  */
 void quic_outq_space_discard(struct sock *sk, u8 level, gfp_t gfp)
 {
-	struct quic_crypto *crypto = quic_crypto(sk, level);
 	struct quic_pnspace *space = quic_pnspace(sk, level);
+	struct quic_crypto *crypto = quic_crypto(sk, level);
 	struct quic_outqueue *outq = quic_outq(sk);
 
 	/* Already discarded, e.g. on a retransmitted HANDSHAKE_DONE: do not
 	 * reset the PTO backoff again.
 	 */
-	if (!crypto->send_ready && !crypto->recv_ready)
+	if (crypto->discarded)
 		return;
 
 	quic_outq_psent_list_purge(sk, level, gfp);
