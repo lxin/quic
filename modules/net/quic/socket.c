@@ -1107,8 +1107,12 @@ static int quic_wait_for_send(struct sock *sk, long *timeo, int len)
 			break;
 		}
 		wspace = (len <= sk_stream_wspace(sk));
-		if (wspace && sk_wmem_schedule(sk, len))
-			break;
+		if (wspace) {
+			/* Memcg charge may sleep; run it as TASK_RUNNING. */
+			__set_current_state(TASK_RUNNING);
+			if (sk_wmem_schedule(sk, len))
+				break;
+		}
 
 		release_sock(sk);
 		if (wspace) {
@@ -1118,6 +1122,7 @@ static int quic_wait_for_send(struct sock *sk, long *timeo, int len)
 			vm_wait = get_random_u32_below(HZ / 5) + 2;
 			if (vm_wait > *timeo)
 				vm_wait = *timeo;
+			set_current_state(TASK_INTERRUPTIBLE);
 			vm_wait -= schedule_timeout(vm_wait);
 			if (*timeo != MAX_SCHEDULE_TIMEOUT)
 				*timeo -= vm_wait;
@@ -1184,8 +1189,12 @@ static int quic_wait_for_stream_send(struct sock *sk,
 			break;
 		}
 		wspace = (len <= quic_outq_wspace(sk, stream));
-		if (wspace && sk_wmem_schedule(sk, len))
-			break;
+		if (wspace) {
+			/* Memcg charge may sleep; run it as TASK_RUNNING. */
+			__set_current_state(TASK_RUNNING);
+			if (sk_wmem_schedule(sk, len))
+				break;
+		}
 
 		release_sock(sk);
 		if (wspace) {
@@ -1196,6 +1205,7 @@ static int quic_wait_for_stream_send(struct sock *sk,
 			vm_wait = get_random_u32_below(HZ / 5) + 2;
 			if (vm_wait > *timeo)
 				vm_wait = *timeo;
+			set_current_state(TASK_INTERRUPTIBLE);
 			vm_wait -= schedule_timeout(vm_wait);
 			if (*timeo != MAX_SCHEDULE_TIMEOUT)
 				*timeo -= vm_wait;
