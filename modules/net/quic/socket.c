@@ -1749,6 +1749,11 @@ static int quic_accept_sock_init(struct sock *nsk, struct sock *sk)
 	if (quic_data_dup(quic_alpn(nsk), alpn->data, alpn->len, GFP_KERNEL))
 		return -ENOMEM;
 
+	/* Inherit the server session-ticket master key, if configured. */
+	if (quic_data_dup(quic_ticket(nsk), quic_ticket(sk)->data,
+			  quic_ticket(sk)->len, GFP_KERNEL))
+		return -ENOMEM;
+
 	memcpy(quic_crypto(nsk, QUIC_CRYPTO_INITIAL)->tx_secret[1],
 	       quic_crypto(sk, QUIC_CRYPTO_INITIAL)->tx_secret[1],
 	       QUIC_SECRET_LEN);
@@ -2943,7 +2948,7 @@ static int quic_sock_get_session_ticket(struct sock *sk, u32 len,
 	int err;
 
 	if (quic_is_listen(sk))
-		return -EPIPE;
+		goto copy;
 
 	if (!quic_is_serv(sk)) {
 		/* For clients, retrieve the received TLS NewSessionTicket
