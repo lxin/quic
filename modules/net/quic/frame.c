@@ -1757,6 +1757,8 @@ static int quic_frame_reset_stream_process(struct sock *sk,
 
 	/* Release the receive stream. */
 	quic_stream_put(streams, stream, quic_is_serv(sk), false);
+	/* Wake up processes blocked while attempting to open a stream. */
+	sk->sk_write_space(sk);
 out:
 	return (int)(frame->len - len);
 }
