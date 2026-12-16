@@ -1703,6 +1703,7 @@ static int quic_accept_sock_init(struct sock *nsk, struct sock *sk)
 	struct ipv6_pinfo *nnp;
 	int err;
 
+	nsk->sk_incoming_cpu = raw_smp_processor_id();
 	ninet->inet_opt = NULL;
 	ninet->mc_list = NULL;
 	ninet->uc_ttl = -1;
