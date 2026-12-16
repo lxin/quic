@@ -2559,13 +2559,13 @@ static int quic_sock_set_crypto_secret(struct sock *sk, void *kopt, u32 len)
 	quic_data_free(quic_ticket(sk));
 	quic_data_free(quic_token(sk));
 	if (!list_empty(&inq->early_list)) {
-		/* If any 0-RTT data was buffered (early_list), move it to the
-		 * main receive list (recv_list) so it becomes available to the
-		 * application.
+		/* Move buffered 0-RTT data to recv_list for delivery. Append at
+		 * the tail so it follows any handshake CRYPTO or event frames
+		 * already queued, which outrank data.
 		 */
 		list_for_each_entry(pos, &inq->early_list, list)
 			inq->unread_bytes += pos->bytes;
-		list_splice_init(&inq->early_list, &inq->recv_list);
+		list_splice_tail_init(&inq->early_list, &inq->recv_list);
 		sk->sk_data_ready(sk);
 	}
 	/* App receive key is ready; decrypt and process all buffered App/1-RTT
