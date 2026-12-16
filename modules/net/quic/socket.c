@@ -3032,10 +3032,12 @@ int quic_do_getsockopt(struct sock *sk, int optname, sockptr_t optval,
 		       sockptr_t optlen)
 {
 	int retval = 0;
-	u32 len;
+	int len;
 
 	if (copy_from_sockptr(&len, optlen, sizeof(len)))
 		return -EFAULT;
+	if (len < 0)
+		return -EINVAL;
 
 	lock_sock(sk);
 	switch (optname) {
