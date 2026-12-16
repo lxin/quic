@@ -475,6 +475,7 @@ quic_frame_retire_conn_id_create(struct sock *sk, void *data, u16 type,
 	quic_put_data(frame->data, buf, frame_len);
 	/* Remove the specified connection ID from the destination CID set. */
 	quic_conn_id_retire(id_set, *seqno);
+	quic_outq(sk)->retire_count++;
 
 	/* Notify the QUIC stack that a CID has been retired. */
 	info.dest = 1;
@@ -550,6 +551,7 @@ quic_frame_new_conn_id_create(struct sock *sk, void *data, u16 type, gfp_t gfp)
 		quic_frame_put(frame);
 		return ERR_PTR(err);
 	}
+	quic_outq(sk)->issue_count++;
 
 	return frame;
 }
@@ -1409,6 +1411,12 @@ out:
 	 * connection ID to the set of active connection IDs.
 	 */
 	if (prior > first && prior <= quic_conn_id_last_number(id_set)) {
+		/* Bound unacked RETIRE frames a flooding peer can queue. */
+		if (quic_outq(sk)->retire_count >= id_set->max_count * 2) {
+			frame->errcode =
+				QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
+			return -EINVAL;
+		}
 		err = quic_outq_transmit_retire_conn_id(sk, prior, frame->path,
 							true, gfp);
 		if (err)
@@ -1486,6 +1494,12 @@ static int quic_frame_retire_conn_id_process(struct sock *sk,
 		info.active = quic_conn_id_number(conn_id);
 		quic_inq_event_recv(sk, QUIC_EVENT_CONNECTION_ID, &info,
 				    sizeof(info), gfp);
+	}
+
+	/* Bound unacked NEW_CONNECTION_ID frames a flooding peer can force. */
+	if (quic_outq(sk)->issue_count >= id_set->max_count * 2) {
+		frame->errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
+		return -EINVAL;
 	}
 
 	/* rfc9000#section-5.1.2:
@@ -2567,11 +2581,13 @@ static void quic_frame_streams_blocked_uni_ack(struct sock *sk,
 static void quic_frame_new_conn_id_ack(struct sock *sk,
 				       struct quic_frame *frame, gfp_t gfp)
 {
+	quic_outq(sk)->issue_count--;
 }
 
 static void quic_frame_retire_conn_id_ack(struct sock *sk,
 					  struct quic_frame *frame, gfp_t gfp)
 {
+	quic_outq(sk)->retire_count--;
 }
 
 static void quic_frame_path_challenge_ack(struct sock *sk,
