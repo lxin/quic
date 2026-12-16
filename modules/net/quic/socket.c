@@ -2404,9 +2404,10 @@ static int quic_sock_set_alpn(struct sock *sk, u8 *data, u32 len)
 		return -ENOMEM;
 
 	err = quic_data_from_string(&tmp, data, len);
-	if (err) {
+	if (err || !tmp.len) {
+		/* Reject an empty (whitespace-only) ALPN. */
 		quic_data_free(&tmp);
-		return err;
+		return err ?: -EINVAL;
 	}
 
 	kfree(alpns->data);
