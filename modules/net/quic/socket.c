@@ -2617,14 +2617,11 @@ done:
 
 	/* Clean up transmitted handshake packets and disable handshake keys. */
 	quic_outq_space_discard(sk, QUIC_CRYPTO_HANDSHAKE, gfp);
-	if (paths->pref_addr) {
-		/* If a preferred address is set, bind to it to allow client
-		 * use at any time.
-		 */
-		err = quic_path_bind(sk, paths, 1);
-		if (err)
-			goto err;
-	}
+	/* Give up the preferred address if its bind fails (e.g. transient
+	 * -EAGAIN), rather than failing the established connection.
+	 */
+	if (paths->pref_addr && quic_path_bind(sk, paths, 1))
+		paths->pref_addr = 0; /* Ignore preferred address. */
 
 	/* Send NEW_TOKEN and HANDSHAKE_DONE frames (server only). */
 	err = quic_outq_transmit_frame(sk, QUIC_FRAME_NEW_TOKEN, NULL, 0, true,
