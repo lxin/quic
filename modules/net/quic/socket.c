@@ -1372,6 +1372,14 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 	}
 
 	/* Stream Messages Send Path. */
+	if (!msg_len) { /* Allow stream FIN without data. */
+		if (!(sinfo.stream_flags & MSG_QUIC_STREAM_FIN)) {
+			err = -EMSGSIZE;
+			goto err;
+		}
+		len = 0;
+	}
+
 	stream = quic_sock_send_stream(sk, &sinfo);
 	if (IS_ERR(stream)) {
 		err = PTR_ERR(stream);
@@ -1383,14 +1391,6 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 	msginfo.msg = &msg->msg_iter;
 	msginfo.flags = sinfo.stream_flags;
 	flags |= sinfo.stream_flags;
-
-	if (!msg_len) { /* Allow stream FIN without data. */
-		if (!(sinfo.stream_flags & MSG_QUIC_STREAM_FIN)) {
-			err = -EMSGSIZE;
-			goto err;
-		}
-		len = 0;
-	}
 
 	do {
 		if (!quic_sock_stream_writable(sk, stream, flags, len, gfp)) {
