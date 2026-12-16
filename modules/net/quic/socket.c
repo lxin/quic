@@ -885,9 +885,6 @@ static int quic_msghdr_parse(struct sock *sk, struct msghdr *msg,
 	if (msg->msg_flags & ~QUIC_MSG_FLAGS) /* Reject unsupported flags. */
 		return -EINVAL;
 
-	if (quic_is_closed(sk) || quic_is_listen(sk))
-		return -EPIPE;
-
 	sinfo->stream_id = -1;
 	/* Iterate over control messages and parse QUIC-level metadata. */
 	for_each_cmsghdr(cmsg, msg) {
@@ -914,6 +911,12 @@ static int quic_msghdr_parse(struct sock *sk, struct msghdr *msg,
 			return -EINVAL;
 		}
 	}
+
+	/* Checked after parsing so has_hinfo is known: the caller skips
+	 * sk_stream_error()/SIGPIPE for a handshake send on a closed socket.
+	 */
+	if (quic_is_closed(sk) || quic_is_listen(sk))
+		return -EPIPE;
 
 	if (*has_hinfo) /* Handshake metadata present; skip stream handling. */
 		return 0;
