@@ -621,17 +621,21 @@ void quic_inq_get_param(struct sock *sk, struct quic_transport_param *p)
 /* Configure inqueue from transport parameters. */
 void quic_inq_set_param(struct sock *sk, struct quic_transport_param *p)
 {
+	struct quic_packet *packet = quic_packet(sk);
 	struct quic_inqueue *inq = quic_inq(sk);
 	int rcvbuf;
 
 	if (p->remote) {
-		if (p->max_idle_timeout &&
-		    (!inq->max_idle_timeout ||
-		     p->max_idle_timeout < inq->max_idle_timeout))
-			inq->timeout = p->max_idle_timeout;
+		if (!inq->max_idle_timeout || !p->max_idle_timeout)
+			inq->timeout = inq->max_idle_timeout +
+				       p->max_idle_timeout;
+		else
+			inq->timeout = min(inq->max_idle_timeout,
+					   p->max_idle_timeout);
 
+		packet->taglen = QUIC_TAG_LEN;
 		if (inq->disable_1rtt_encryption && p->disable_1rtt_encryption)
-			quic_packet(sk)->taglen = 0;
+			packet->taglen = 0;
 		return;
 	}
 
