@@ -2186,6 +2186,9 @@ static int quic_sock_key_update(struct sock *sk, void *kopt, u32 optlen)
 	/* rfc9001#section-6.1: no key update before handshake confirmation. */
 	if (!quic_is_confirmed(sk))
 		return -EAGAIN;
+	/* A key update cannot complete with 1-RTT encryption disabled. */
+	if (!quic_packet(sk)->taglen)
+		return -EINVAL;
 
 	/* Cannot re-install key while async crypto is in progress. */
 	if (unlikely(atomic_read(&crypto->async_pending[!crypto->key_phase])))
