@@ -134,8 +134,13 @@ static int quic_packet_version_change(struct sock *sk,
 	struct quic_crypto *crypto = quic_crypto(sk, QUIC_CRYPTO_INITIAL);
 	int err;
 
-	/* Cannot re-install key while async crypto is in progress. */
-	if (unlikely(atomic_read(&crypto->async_pending[0])))
+	/* Cannot re-install keys while async crypto is in progress or while
+	 * packets crypted under the current keys are parked on the deferred
+	 * queues awaiting release_sock().
+	 */
+	if (unlikely(atomic_read(&crypto->async_pending[0]) ||
+		     test_bit(QUIC_TXQ_DEFERRED, &sk->sk_tsq_flags) ||
+		     test_bit(QUIC_RXQ_DEFERRED, &sk->sk_tsq_flags)))
 		return -EBUSY;
 
 	if (!crypto->recv_ready)
