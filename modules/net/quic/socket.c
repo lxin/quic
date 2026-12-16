@@ -1261,11 +1261,6 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 			goto err;
 		}
 		crypto = quic_crypto(sk, level);
-		if (!crypto->send_ready) {
-			/* Cannot send until crypto keys are ready. */
-			err = -EINVAL;
-			goto err;
-		}
 		if (!msg_len) {
 			err = -EMSGSIZE;
 			goto err;
@@ -1292,6 +1287,13 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 						goto err;
 					goto out;
 				}
+			}
+			if (!crypto->send_ready) {
+				if (!bytes) {
+					err = -EINVAL;
+					goto err;
+				}
+				goto out;
 			}
 			/* Set packet context (overhead, MSS, etc.) before
 			 * fragmentation.
