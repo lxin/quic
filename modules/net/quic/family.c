@@ -91,6 +91,10 @@ static int quic_v4_flow_route(struct sock *sk, union quic_addr *da,
 	rt = ip_route_output_flow(sock_net(sk), fl4, sk);
 	if (IS_ERR(rt))
 		return PTR_ERR(rt);
+	if (rt->rt_flags & RTCF_BROADCAST) {
+		ip_rt_put(rt);
+		return -ENETUNREACH;
+	}
 
 	if (quic_v4_is_any_addr(sa)) {
 		sa->v4.sin_family = AF_INET;
@@ -312,7 +316,7 @@ static int quic_v4_get_user_addr(struct sock *sk, union quic_addr *a,
 	if (addr_len < sizeof(struct sockaddr_in) || addr->sa_family != AF_INET)
 		return -EINVAL;
 	s_addr = quic_addr(addr)->v4.sin_addr.s_addr;
-	if (ipv4_is_multicast(s_addr))
+	if (ipv4_is_multicast(s_addr) || ipv4_is_lbcast(s_addr))
 		return -EINVAL;
 	is_any = (s_addr == htonl(INADDR_ANY));
 	if (is_any && !any)
