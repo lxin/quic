@@ -210,6 +210,8 @@ bool quic_stream_id_exceeds(struct quic_stream_table *streams, s64 stream_id,
 	}
 
 	if (quic_stream_id_uni(stream_id)) {
+		if (stream_id < streams->send.next_uni_stream_id)
+			return false;
 		if (stream_id > streams->send.max_uni_stream_id)
 			return true;
 		stream_id -= streams->send.next_uni_stream_id;
@@ -218,6 +220,8 @@ bool quic_stream_id_exceeds(struct quic_stream_table *streams, s64 stream_id,
 		return nstreams + streams->send.streams_uni > QUIC_MAX_STREAMS;
 	}
 
+	if (stream_id < streams->send.next_bidi_stream_id)
+		return false;
 	if (stream_id > streams->send.max_bidi_stream_id)
 		return true;
 	stream_id -= streams->send.next_bidi_stream_id;
