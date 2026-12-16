@@ -1877,6 +1877,7 @@ static struct sock *quic_accept(struct sock *sk, int flags, int *errp,
 		goto out;
 	}
 	sock_init_data(NULL, nsk);
+	nsk->sk_incoming_cpu = raw_smp_processor_id();
 
 	req = list_first_entry(quic_reqs(sk), struct quic_request_sock, list);
 
