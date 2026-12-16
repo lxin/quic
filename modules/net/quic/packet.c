@@ -221,19 +221,17 @@ int quic_packet_select_version(struct sock *sk, u32 *versions, u8 count)
 		else if (ch_found)
 			best = chosen;
 	} else {
-		/* If a client receives Version Information where the server's
-		 * Chosen Version was not sent by the client as part of its
-		 * Available Versions, the client MUST close the connection with
-		 * a version negotiation error.
-		 */
-		if (!quic_packet_version_compatible(original, chosen))
-			return err;
 		if (quic_paths(sk)->version) {
-			/* The set includes the Negotiated Version, which is
-			 * 'chosen' (checked above).
+			/* After incompatible VN client already chose a version;
+			 * only guard against a downgrade (rfc9368#section-4).
 			 */
 			if (best > chosen)
 				return err;
+		} else if (!quic_packet_version_compatible(original, chosen)) {
+			/* Compatible negotiation: chosen must be compatible
+			 * with the original version (rfc9368#section-4).
+			 */
+			return err;
 		}
 		/* Client prefers chosen version over preferred. */
 		if (ch_found)
