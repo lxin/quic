@@ -1463,12 +1463,21 @@ err:
 	return err;
 }
 
+/* Wake only for receive-side events; ignore EPOLLOUT write-space wakeups. */
+static int quic_recv_wake_function(wait_queue_entry_t *wait, unsigned int mode,
+				   int sync, void *key)
+{
+	if (key && !(key_to_poll(key) & (EPOLLIN | EPOLLERR)))
+		return 0;
+	return autoremove_wake_function(wait, mode, sync, key);
+}
+
 /* Wait for an incoming QUIC packet. */
 static int quic_wait_for_packet(struct sock *sk, struct list_head *head,
 				u32 flags)
 {
 	long timeo = sock_rcvtimeo(sk, flags & MSG_DONTWAIT);
-	DEFINE_WAIT(wait);
+	DEFINE_WAIT_FUNC(wait, quic_recv_wake_function);
 	int err = 0;
 
 	if (quic_is_listen(sk))
