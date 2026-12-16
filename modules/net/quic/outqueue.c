@@ -664,6 +664,9 @@ void quic_outq_transmit_close(struct sock *sk, u16 frame, u32 errcode)
 				    sizeof(c), gfp);
 		outq->close_errcode = errcode;
 		outq->close_frame = frame;
+		/* Drop any stale app-set phrase from this transport close. */
+		kfree(outq->close_phrase);
+		outq->close_phrase = NULL;
 	}
 
 	for (i = 0; i <= QUIC_CRYPTO_HANDSHAKE; i++) {
