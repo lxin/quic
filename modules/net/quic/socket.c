@@ -2292,7 +2292,7 @@ static int quic_sock_set_transport_param(struct sock *sk, void *kopt, u32 len)
 	struct quic_transport_param param = {}, p = {};
 	int err;
 
-	if (quic_is_established(sk))
+	if (quic_crypto(sk, QUIC_CRYPTO_INITIAL)->send_offset)
 		return -EINVAL;
 
 	quic_copy_common(&p, sizeof(p), kopt, len);
@@ -2370,7 +2370,7 @@ static int quic_sock_set_config(struct sock *sk, void *kopt, u32 len)
 	struct quic_config config = {}, c = {};
 	int err;
 
-	if (quic_is_established(sk))
+	if (quic_crypto(sk, QUIC_CRYPTO_INITIAL)->send_offset)
 		return -EINVAL;
 
 	quic_copy_common(&c, sizeof(c), kopt, len);
