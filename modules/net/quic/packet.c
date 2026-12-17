@@ -1327,12 +1327,12 @@ static int quic_packet_retry_process(struct sock *sk, struct sk_buff *skb)
 		err = -EINVAL;
 		goto err;
 	}
-	/* Save the Retry token into quic_token(). */
-	err = quic_data_dup(quic_token(sk), p, len - QUIC_TAG_LEN, gfp);
-	if (err)
-		goto err;
 	/* Update crypto keys with new DCID (like version negotiation). */
 	err = quic_packet_version_change(sk, &packet->scid, version);
+	if (err)
+		goto err;
+	/* Save the Retry token into quic_token(). */
+	err = quic_data_dup(quic_token(sk), p, len - QUIC_TAG_LEN, gfp);
 	if (err)
 		goto err;
 	/* rfc9000#section-17.2.5.2:
