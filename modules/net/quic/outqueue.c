@@ -1006,16 +1006,6 @@ static u64 quic_outq_get_pto_time(struct sock *sk, u8 *level)
 	/* PTO duration scaled by (2 ^ pto_count). */
 	duration = (u64)quic_cong(sk)->pto * BIT(outq->pto_count);
 
-	if (!outq->inflight) {
-		/* If nothing is inflight, PTO is scheduled for the next
-		 * expected handshake or initial packet.
-		 */
-		*level = QUIC_CRYPTO_INITIAL;
-		if (quic_crypto(sk, QUIC_CRYPTO_HANDSHAKE)->send_ready)
-			*level = QUIC_CRYPTO_HANDSHAKE;
-		return now + duration;
-	}
-
 	/* Check Initial packet space PTO expiration time. */
 	s = quic_pnspace(sk, QUIC_CRYPTO_INITIAL);
 	if (s->inflight) {
@@ -1036,6 +1026,21 @@ static u64 quic_outq_get_pto_time(struct sock *sk, u8 *level)
 
 	if (time)
 		return time;
+
+	/* rfc9002#section-6.2.2.1: until validated, a client keeps a PTO armed
+	 * to unblock the server, even with no Initial/Handshake packet in
+	 * flight (e.g.  only 0-RTT data), and only while it still has keys to
+	 * send the probe.
+	 */
+	if (!quic_is_serv(sk) && !quic_paths(sk)->validated) {
+		if (quic_crypto(sk, QUIC_CRYPTO_HANDSHAKE)->send_ready)
+			*level = QUIC_CRYPTO_HANDSHAKE;
+		else if (quic_crypto(sk, QUIC_CRYPTO_INITIAL)->send_ready)
+			*level = QUIC_CRYPTO_INITIAL;
+		else
+			return 0;
+		return now + duration;
+	}
 
 	/* rfc9002#section-6.2.1: no 1-RTT PTO before handshake confirmation. */
 	if (!quic_is_confirmed(sk))
