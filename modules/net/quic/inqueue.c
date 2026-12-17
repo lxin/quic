@@ -66,16 +66,16 @@ void quic_inq_flow_control(struct sock *sk, struct quic_stream *stream,
 
 	inq->bytes += bytes; /* Account for bytes read at connection. */
 
-	 /* Check and update connection-level flow control. */
+	/* Connection-level flow control. Shrink the window first so hysteresis
+	 * uses effective window; the max_bytes check guards the subtraction.
+	 */
 	window = inq->max_data;
-	if (inq->bytes + window - inq->max_bytes <
-	    max_t(u32, 1, (window >> QUIC_INQ_RWND_SHIFT)))
-		goto stream_out;
-
-	/* Reduce window increment if memory pressure detected. */
 	if (sk_under_memory_pressure(sk))
 		window >>= 1;
 	if (inq->max_bytes >= inq->bytes + window)
+		goto stream_out;
+	if (inq->bytes + window - inq->max_bytes <
+	    max_t(u32, 1, (window >> QUIC_INQ_RWND_SHIFT)))
 		goto stream_out;
 	type = QUIC_FRAME_MAX_DATA;
 	max_bytes = inq->max_bytes;
@@ -92,16 +92,16 @@ stream_out:
 
 	stream->recv.bytes += bytes; /* Account for bytes read at stream. */
 
-	/* Check and update stream-level flow control. */
-	window = stream->recv.window;
-	if (stream->recv.state >= QUIC_STREAM_RECV_STATE_SIZE_KNOWN ||
-	    stream->recv.bytes + window - stream->recv.max_bytes <
-	    max_t(u32, 1, (window >> QUIC_INQ_RWND_SHIFT)))
+	/* Check and update stream-level flow control (see the note above). */
+	if (stream->recv.state >= QUIC_STREAM_RECV_STATE_SIZE_KNOWN)
 		goto out;
-
+	window = stream->recv.window;
 	if (sk_under_memory_pressure(sk))
 		window >>= 1;
 	if (stream->recv.max_bytes >= stream->recv.bytes + window)
+		goto out;
+	if (stream->recv.bytes + window - stream->recv.max_bytes <
+	    max_t(u32, 1, (window >> QUIC_INQ_RWND_SHIFT)))
 		goto out;
 	type = QUIC_FRAME_MAX_STREAM_DATA;
 	max_bytes = stream->recv.max_bytes;
