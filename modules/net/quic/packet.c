@@ -988,6 +988,7 @@ static int quic_packet_listen_process(struct sock *sk, struct sk_buff *skb,
 	struct quic_data alpns = {};
 	struct quic_crypto *crypto;
 	struct quic_data token;
+	union quic_addr saddr;
 	u64 length;
 	int err;
 
@@ -1157,12 +1158,13 @@ static int quic_packet_listen_process(struct sock *sk, struct sk_buff *skb,
 
 		/* Distinguish token source: Retry packet or NEW_TOKEN frame. */
 		retry = *(u8 *)token.data == QUIC_TOKEN_FLAG_RETRY;
-
+		saddr = packet->saddr;
+		if (!retry)
+			quic_get_bare_addr(&saddr, &packet->saddr);
 		/* Verify Token. */
 		crypto = quic_crypto(sk, QUIC_CRYPTO_INITIAL);
-		err = quic_crypto_verify_token(crypto, &packet->saddr,
-					       sizeof(packet->saddr), &odcid,
-					       token.data, token.len,
+		err = quic_crypto_verify_token(crypto, &saddr, sizeof(saddr),
+					       &odcid, token.data, token.len,
 					       quic_cong(sk)->initial_srtt);
 		if (err) {
 			if (!retry) {

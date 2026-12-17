@@ -204,16 +204,18 @@ quic_frame_new_token_create(struct sock *sk, void *data, u16 type, gfp_t gfp)
 	struct quic_outqueue *outq = quic_outq(sk);
 	u8 *p, buf[QUIC_FRAME_BUF_LARGE];
 	struct quic_frame *frame;
+	union quic_addr daddr;
 	u32 tlen;
 	int err;
+
+	quic_get_bare_addr(&daddr, quic_path_daddr(paths, 0));
 
 	/* Write token flags into buffer: QUIC_TOKEN_FLAG_REGULAR means regular
 	 * token.
 	 */
 	buf[0] = QUIC_TOKEN_FLAG_REGULAR;
 	/* Generate token into buf; includes client's address and conn ID. */
-	err = quic_crypto_generate_token(crypto, quic_path_daddr(paths, 0),
-					 sizeof(union quic_addr),
+	err = quic_crypto_generate_token(crypto, &daddr, sizeof(daddr),
 					 quic_conn_id_active(id_set),
 					 buf, &tlen);
 	if (err)
