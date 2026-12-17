@@ -377,7 +377,8 @@ static void quic_outq_data_wfree(int len, struct sock *sk)
 	sk_wmem_queued_add(sk, -len);
 	sk_mem_uncharge(sk, len);
 
-	if (sk_stream_wspace(sk) > 0)
+	if (sk->sk_socket && sk_stream_is_writeable(sk) &&
+	    test_and_clear_bit(SOCK_NOSPACE, &sk->sk_socket->flags))
 		sk->sk_write_space(sk);
 }
 

@@ -1121,6 +1121,8 @@ static int quic_wait_for_send(struct sock *sk, long *timeo, int len)
 				break;
 		}
 
+		if (sk->sk_socket)
+			set_bit(SOCK_NOSPACE, &sk->sk_socket->flags);
 		release_sock(sk);
 		if (wspace) {
 			/* Memory pressure, not lack of buffer space: no wakeup
@@ -1203,6 +1205,8 @@ static int quic_wait_for_stream_send(struct sock *sk,
 				break;
 		}
 
+		if (sk->sk_socket)
+			set_bit(SOCK_NOSPACE, &sk->sk_socket->flags);
 		release_sock(sk);
 		if (wspace) {
 			/* Buffer space and flow control allow the send, so the
