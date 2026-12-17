@@ -1396,13 +1396,6 @@ static int quic_frame_new_conn_id_process(struct sock *sk,
 	if (err)
 		return err;
 
-	/* If path migration is pending due to missing connection IDs, trigger
-	 * probing on the alternate path to continue the migration.
-	 */
-	if (quic_path_alt_state(quic_paths(sk), QUIC_PATH_ALT_PENDING))
-		quic_outq_probe_path_alt(sk, true, gfp);
-
-out:
 	/* rfc9000#section-5.1.2:
 	 *
 	 * Upon receipt of an increased Retire Prior To field, the peer MUST
@@ -1423,6 +1416,13 @@ out:
 			return err;
 	}
 
+	/* If path migration is pending due to missing connection IDs, trigger
+	 * probing on the alternate path to continue the migration.
+	 */
+	if (quic_path_alt_state(quic_paths(sk), QUIC_PATH_ALT_PENDING))
+		quic_outq_probe_path_alt(sk, true, gfp);
+
+out:
 	len -= (length + QUIC_CONN_ID_TOKEN_LEN);
 	return (int)(frame->len - len);
 }
