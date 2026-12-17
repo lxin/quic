@@ -797,10 +797,24 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level,
 		quic_outq_path_confirm(sk, level, ranges[i].largest,
 				       ranges[i].smallest, gfp);
 
+	head = &outq->packet_sent_list;
+
+	/* Skip the descending scan if the largest ACKed is below the smallest
+	 * outstanding packet at this level (the first same-level list entry).
+	 */
+	list_for_each_entry(sent, head, list) {
+		if (sent->level == level) {
+			if (ranges[0].largest < sent->number)
+				return;
+			break;
+		}
+		if (level && !sent->level)
+			return;
+	}
+
 	/* List and ranges are both descending; walk the list once, advancing
 	 * through the ranges instead of rescanning per range.
 	 */
-	head = &outq->packet_sent_list;
 	i = 0;
 	list_for_each_entry_safe_reverse(sent, prev, head, list) {
 		if (level != sent->level)
@@ -856,13 +870,14 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level,
 		list_del(&sent->list);
 		kfree(sent);
 	}
+	if (!acked)
+		return;
 
 	/* Reset pto_count unless the client is unsure if the server has
 	 * validated the client's address.
 	 */
-	if (acked && quic_paths(sk)->validated)
+	if (quic_paths(sk)->validated)
 		outq->pto_count = 0;
-
 	quic_cong_pace_update(cong, READ_ONCE(sk->sk_max_pacing_rate));
 }
 
