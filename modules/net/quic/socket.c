@@ -2137,6 +2137,13 @@ static int quic_sock_connection_migrate(struct sock *sk, struct sockaddr *addr,
 		return 0;
 	}
 
+	/* rfc9000#section-9:
+	 *
+	 * An endpoint MUST NOT initiate connection migration before the
+	 * handshake is confirmed.
+	 */
+	if (!quic_is_confirmed(sk))
+		return -EAGAIN;
 	/* Migration requires matching address family. */
 	if (a.sa.sa_family != quic_path_saddr(paths, 0)->sa.sa_family)
 		return -EINVAL;
