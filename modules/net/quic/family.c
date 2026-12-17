@@ -626,6 +626,14 @@ u32 quic_encap_len(union quic_addr *a)
 	       sizeof(struct udphdr);
 }
 
+void quic_get_bare_addr(union quic_addr *addr, union quic_addr *a)
+{
+	*addr = *a;
+	addr->v4.sin_port = 0;
+	if (!quic_af_ipv4(addr))
+		addr->v6.sin6_scope_id = 0;
+}
+
 bool quic_is_any_addr(union quic_addr *a)
 {
 	return quic_af_ipv4(a) ? quic_v4_is_any_addr(a) :
