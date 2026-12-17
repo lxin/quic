@@ -463,6 +463,7 @@ static void quic_inq_handshake_tail(struct sock *sk, struct quic_frame *frame,
 
 		if (ticket->len < length + 4)
 			goto out;
+		ticket->len = length + 4;
 		/* Full TLS message available; mark ticket ready. */
 		crypto->ticket_ready = 1;
 		/* Notify userspace with the full ticket message. Applications
