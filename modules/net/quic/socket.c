@@ -582,10 +582,13 @@ static void quic_destroy_sock(struct sock *sk)
 	struct quic_pnspace *space;
 	u8 i;
 
+	/* Destroy runs unlocked: flush work and stop timers before freeing the
+	 * queues, so skb destructors cannot race the memory uncharge.
+	 */
+	quic_packet_free(sk);
+	quic_timer_free(sk);
 	quic_outq_free(sk);
 	quic_inq_free(sk);
-	quic_timer_free(sk);
-	quic_packet_free(sk);
 
 	for (i = 0; i < QUIC_PNSPACE_MAX; i++) {
 		space = quic_pnspace(sk, i);
