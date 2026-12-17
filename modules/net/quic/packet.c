@@ -1596,12 +1596,14 @@ static int quic_packet_handshake_header_process(struct sock *sk,
 	}
 	switch (type) {
 	case QUIC_PACKET_INITIAL:
-		if (!quic_crypto(sk, QUIC_CRYPTO_INITIAL)->recv_ready)
-			return -EINVAL;
 		err = quic_packet_get_token(&token, &p, &len); /* Read Token. */
 		if (err)
 			return err;
 		packet->level = QUIC_CRYPTO_INITIAL;
+		if (!quic_crypto(sk, QUIC_CRYPTO_INITIAL)->recv_ready) {
+			err = -ENOKEY;
+			goto out;
+		}
 		if (!is_serv && token.len) {
 			/* rfc9000#section-17.2.2:
 			 *
@@ -1647,12 +1649,13 @@ static int quic_packet_handshake_header_process(struct sock *sk,
 		return -EINVAL;
 	}
 
+out:
 	/* Read Payload Length. */
 	if (!quic_get_var(&p, &len, &length) || length > (u64)len)
 		return -EINVAL;
 	cb->length = (u16)length;
 	cb->number_offset = (u16)(p - skb->data);
-	return 0;
+	return err;
 }
 
 /* Process an incoming long-header QUIC packet during the handshake phase. This
@@ -1720,6 +1723,10 @@ static int quic_packet_handshake_process(struct sock *sk, struct sk_buff *skb,
 		 */
 		err = quic_packet_handshake_header_process(sk, skb, gfp);
 		if (err) {
+			if (err == -ENOKEY) {
+				QUIC_INC_STATS(net, QUIC_MIB_PKT_INVHDRDROP);
+				goto next;
+			}
 			if (err != -EINPROGRESS) {
 				QUIC_INC_STATS(net, QUIC_MIB_PKT_INVHDRDROP);
 				cb->level = packet->level;
