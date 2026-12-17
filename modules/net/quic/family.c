@@ -383,6 +383,9 @@ static int quic_v6_get_user_addr(struct sock *sk, union quic_addr *a,
 		if (!ua->v6.sin6_scope_id)
 			return -EINVAL;
 
+		if (!sk_dev_equal_l3scope(sk, ua->v6.sin6_scope_id))
+			return -EINVAL;
+
 		rcu_read_lock();
 		dev = dev_get_by_index_rcu(net, ua->v6.sin6_scope_id);
 		if (!dev) {
