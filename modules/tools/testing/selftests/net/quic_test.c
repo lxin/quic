@@ -1562,9 +1562,9 @@ static int test_connection(int connectfd, int acceptfd)
 		return -1;
 	printf("[] Retrieve system-generated master key\n");
 
-	if (setopt_fail(acceptfd, QUIC_SOCKOPT_SESSION_TICKET, msg, 63))
+	if (setopt_fail(acceptfd, QUIC_SOCKOPT_SESSION_TICKET, msg, 17))
 		return -1;
-	printf("[] Reject too-small session ticket (<64 bytes)\n");
+	printf("[] Reject too-small session ticket (<18 bytes)\n");
 
 	if (setopt_fail(acceptfd, QUIC_SOCKOPT_SESSION_TICKET, msg, 4097))
 		return -1;
