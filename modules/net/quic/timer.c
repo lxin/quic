@@ -114,11 +114,12 @@ void quic_timer_path_handler(struct sock *sk)
 	}
 
 	/* Send PING to keep the path alive and help detect NAT rebinding. */
-	if (quic_is_established(sk))
-		info.level = QUIC_CRYPTO_APP;
-	else
-		info.level = paths->validated ? QUIC_CRYPTO_HANDSHAKE :
-						QUIC_CRYPTO_INITIAL;
+	info.level = QUIC_CRYPTO_APP;
+	if (!quic_crypto(sk, info.level)->send_ready) {
+		info.level = QUIC_CRYPTO_HANDSHAKE;
+		if (!quic_crypto(sk, info.level)->send_ready)
+			info.level = QUIC_CRYPTO_INITIAL;
+	}
 	quic_outq_transmit_frame(sk, QUIC_FRAME_PING, &info, 0, false, gfp);
 	timeout = paths->keepalive_interval;
 out:
