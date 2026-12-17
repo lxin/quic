@@ -1491,10 +1491,9 @@ int quic_outq_transmit_reset_stream(struct sock *sk, struct quic_stream *stream,
 	return 0;
 }
 
-/* Send NEW_CONNECTION_ID frames.
- *
- * This function sends multiple NEW_CONNECTION_ID frames for any connection IDs
- * with sequence numbers between (last known + 1) and (max_count + prior - 1).
+/* Send NEW_CONNECTION_ID frames for sequence numbers (last known + 1) ..
+ * (max_count + prior + dead - 1); dead (count - use_count) covers retired CIDs
+ * still on the list, so an out-of-order retirement still issues replacements.
  */
 int quic_outq_transmit_new_conn_id(struct sock *sk, u64 prior, u8 path,
 				   bool cork, gfp_t gfp)
@@ -1503,8 +1502,7 @@ int quic_outq_transmit_new_conn_id(struct sock *sk, u64 prior, u8 path,
 	u64 max, seqno;
 	int err;
 
-	/* Compute the maximum sequence number to send. */
-	max = id_set->max_count + prior;
+	max = id_set->max_count + prior + id_set->count - id_set->use_count;
 	for (seqno = quic_conn_id_last_number(id_set) + 1; seqno < max;
 	     seqno++) {
 		err = quic_outq_transmit_frame(sk, QUIC_FRAME_NEW_CONNECTION_ID,
