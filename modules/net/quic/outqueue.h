@@ -36,6 +36,7 @@ struct quic_outqueue {
 	u8 data_blocked:1;  /* Blocked by flow control (needs MAX_DATA) */
 	u8 force_delay:1;   /* Delay send due to MSG_MORE / Nagle logic */
 	u8 single:1;        /* Transmit only one packet this round */
+	u8 params_received:1; /* Peer's transport parameters extension applied */
 
 	/* Transport Parameters (from peer) */
 	u8 disable_compatible_version:1; /* rfc9368#section-3 */
