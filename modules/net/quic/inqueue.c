@@ -619,6 +619,30 @@ void quic_inq_get_param(struct sock *sk, struct quic_transport_param *p)
 }
 
 /* Configure inqueue from transport parameters. */
+/* Whether CRYPTO data from a level lower than @level, QUIC_CRYPTO_HANDSHAKE
+ * or QUIC_CRYPTO_APP, is not yet consumed by TLS: still out of order, or not
+ * yet read by the user.
+ */
+bool quic_inq_crypto_pending(struct sock *sk, u8 level)
+{
+	struct quic_inqueue *inq = quic_inq(sk);
+	struct quic_frame *frame;
+	struct list_head *head;
+
+	head = &inq->handshake_list;
+	while (1) {
+		list_for_each_entry(frame, head, list) {
+			if (frame->level == QUIC_CRYPTO_INITIAL ||
+			    (frame->level == QUIC_CRYPTO_HANDSHAKE &&
+			     level == QUIC_CRYPTO_APP))
+				return true;
+		}
+		if (head == &inq->recv_list)
+			return false;
+		head = &inq->recv_list;
+	}
+}
+
 void quic_inq_set_param(struct sock *sk, struct quic_transport_param *p)
 {
 	struct quic_inqueue *inq = quic_inq(sk);
