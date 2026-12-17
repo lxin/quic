@@ -787,6 +787,10 @@ static int quic_hash(struct sock *sk)
 			if (!sk->sk_reuseport || !nsk->sk_reuseport)
 				goto out;
 
+			if (sk->sk_family != nsk->sk_family ||
+			    ipv6_only_sock(sk) != ipv6_only_sock(nsk))
+				goto out;
+
 			/* Support SO_REUSEPORT: allow multiple sockets with
 			 * same addr/port/ALPNs.
 			 */
