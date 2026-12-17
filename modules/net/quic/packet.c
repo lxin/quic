@@ -1665,7 +1665,7 @@ out:
 static int quic_packet_handshake_process(struct sock *sk, struct sk_buff *skb,
 					 gfp_t gfp)
 {
-	bool ack_eliciting = false, ack_immediate = false;
+	bool ack_eliciting = false, ack_immediate = false, accepted = false;
 	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_packet *packet = quic_packet(sk);
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
@@ -1843,6 +1843,7 @@ static int quic_packet_handshake_process(struct sock *sk, struct sk_buff *skb,
 		}
 
 skip:
+		accepted = true; /* Accepted at least one packet. */
 		if (packet->has_sack) {
 			/* rfc9002#section-6:
 			 *
@@ -1928,7 +1929,10 @@ next:
 		inq->sack_flag = QUIC_SACK_FLAG_XMIT;
 	}
 out:
-	quic_timer_reset(sk, QUIC_TIMER_PATH, paths->keepalive_interval);
+	/* Shared path timer: keepalive when accepted and not ALT probing. */
+	if (accepted && !quic_path_alt_state(paths, QUIC_PATH_ALT_PROBING))
+		quic_timer_reset(sk, QUIC_TIMER_PATH,
+				 paths->keepalive_interval);
 
 	if (err)
 		return quic_packet_process_error(sk, skb, err);
