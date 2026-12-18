@@ -1489,11 +1489,10 @@ static int test_connection(int connectfd, int acceptfd)
 	if (setopt_pass(connectfd, QUIC_SOCKOPT_CONNECTION_MIGRATION, &sa,
 			optlen))
 		return -1;
-	change_port(&sa);
 	if (setopt_fail(connectfd, QUIC_SOCKOPT_CONNECTION_MIGRATION, &sa,
 			optlen))
 		return -1;
-	printf("[] Reject migration when another migration already pending\n");
+	printf("[] Reject migration to the in-progress or current address\n");
 
 	sid = -1;
 	flags = MSG_QUIC_STREAM_NEW | MSG_QUIC_STREAM_FIN;

@@ -2274,6 +2274,7 @@ static int quic_packet_app_process(struct sock *sk, struct sk_buff *skb,
 		QUIC_INC_STATS(net, QUIC_MIB_PKT_INVFRMDROP);
 		goto err;
 	}
+	cb->path = frame.path; /* A PATH_RESPONSE may have swapped paths. */
 	if (quic_is_closed(sk)) { /* Drain after a CLOSE frame. */
 		consume_skb(skb);
 		return 0;
