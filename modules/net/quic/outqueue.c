@@ -772,6 +772,15 @@ static void quic_outq_path_confirm(struct sock *sk, u8 level, s64 largest,
 	}
 }
 
+/* rfc9002#appendix-A.8 PeerCompletedAddressValidation(): a server validates the
+ * peer address implicitly (always true); a client only once the peer has acked
+ * a Handshake or 1-RTT packet (tracked by paths->validated).
+ */
+static bool quic_outq_peer_validated(struct sock *sk)
+{
+	return quic_is_serv(sk) || quic_paths(sk)->validated;
+}
+
 /* rfc9002#section-a.7: OnAckReceived()
  *
  * Process ACK reception for transmitted packets: This function identifies
@@ -877,7 +886,7 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level,
 	/* Reset pto_count unless the client is unsure if the server has
 	 * validated the client's address.
 	 */
-	if (quic_paths(sk)->validated)
+	if (quic_outq_peer_validated(sk))
 		outq->pto_count = 0;
 	quic_cong_pace_update(cong, READ_ONCE(sk->sk_max_pacing_rate));
 }
@@ -1078,7 +1087,7 @@ void quic_outq_update_loss_timer(struct sock *sk)
 	if (time)
 		goto out;
 
-	if ((!outq->inflight && paths->validated) || paths->blocked)
+	if ((!outq->inflight && quic_outq_peer_validated(sk)) || paths->blocked)
 		return quic_timer_stop(sk, QUIC_TIMER_LOSS);
 
 	time = quic_outq_get_pto_time(sk, &level);
@@ -1344,6 +1353,7 @@ void quic_outq_retransmit_list(struct sock *sk, struct list_head *head)
  */
 void quic_outq_transmit_pto(struct sock *sk)
 {
+	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_probeinfo info = {};
 	gfp_t gfp = GFP_ATOMIC;
@@ -1367,9 +1377,10 @@ void quic_outq_transmit_pto(struct sock *sk)
 	 * waiting for the socket lock or deferred to release_sock().  Stop
 	 * the timer as quic_outq_update_loss_timer() does.  Otherwise, with
 	 * nothing in flight, quic_outq_get_pto_time() picks the Handshake
-	 * level, whose keys the peer has discarded.
+	 * level, whose keys the peer has discarded. Also stop while blocked,
+	 * so a PTO does not grow pto_count in vain.
 	 */
-	if (!outq->inflight && quic_paths(sk)->validated)
+	if ((!outq->inflight && quic_outq_peer_validated(sk)) || paths->blocked)
 		return quic_timer_stop(sk, QUIC_TIMER_LOSS);
 
 	/* No loss detected, get PTO time and associated packet number space. */
