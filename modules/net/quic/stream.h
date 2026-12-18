@@ -41,7 +41,7 @@ struct quic_stream {
 		u64 bytes;          /* Bytes queued (flow-control offset) */
 
 		u32 errcode; /* App error code for RESET_STREAM */
-		u32 frags;   /* STREAM frames sent but not yet acked */
+		u32 frags;   /* STREAM frames queued but not yet acked */
 		u8 state;    /* Send stream state, per rfc9000#section-3.1 */
 
 		u8 data_blocked; /* True if flow control blocks sending */
