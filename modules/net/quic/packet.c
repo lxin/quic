@@ -1858,19 +1858,12 @@ static int quic_packet_handshake_process(struct sock *sk, struct sk_buff *skb,
 		/* Increase anti-amplification credit if not validated. */
 		paths->ampl_rcvlen += cb->number_offset + cb->length;
 		if (cb->level == QUIC_CRYPTO_HANDSHAKE) {
-			/* rfc9000#section-8.1:
-			 *
-			 * Once an endpoint has successfully processed a
-			 * Handshake packet from the peer, it can consider the
-			 * peer address to have been validated.
-			 *
-			 * On the server this is PeerCompletedAddressValidation
-			 * (rfc9002#appendix-A.8), so set validated here.  On
-			 * the client, PeerCompletedAddressValidation requires a
-			 * Handshake ACK or handshake confirmation, so validated
-			 * is set when has_sack or on HANDSHAKE_DONE.
-			 *
-			 * Clean up transmitted initial packets on both sides.
+			/* paths->validated is role-specific: a server
+			 * validates the client's address by processing
+			 * a Handshake packet (rfc9000#section-8.1); a
+			 * client tracks PeerCompletedAddressValidation
+			 * (rfc9002#appendix-A.8), set on a Handshake
+			 * ACK (has_sack) or HANDSHAKE_DONE.
 			 */
 			if (quic_is_serv(sk) || packet->has_sack)
 				paths->validated = 1;
