@@ -1160,7 +1160,7 @@ static bool quic_sock_stream_writable(struct sock *sk,
 /* Wait until a QUIC stream is writable for sending data. */
 static int quic_wait_for_stream_send(struct sock *sk,
 				     struct quic_stream *stream,
-				     u32 flags, long *timeo, int len)
+				     long *timeo, int len)
 {
 	struct quic_stream_table *streams = quic_streams(sk);
 	s64 stream_id = stream->id;
@@ -1407,7 +1407,7 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 				outq->force_delay = 0;
 				quic_outq_transmit(sk, gfp);
 			}
-			err = quic_wait_for_stream_send(sk, stream, flags,
+			err = quic_wait_for_stream_send(sk, stream,
 							&timeo, len);
 			if (err) {
 				/* Return -ENOSPC (flow control limit hit) only
