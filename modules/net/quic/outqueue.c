@@ -1093,9 +1093,9 @@ static void quic_outq_retransmit_frame(struct sock *sk,
 				       struct quic_frame *frame)
 {
 	struct quic_outqueue *outq = quic_outq(sk);
+	u8 f_prio, p_prio, prio;
 	struct quic_frame *pos;
 	struct list_head *head;
-	u8 f_prio, p_prio;
 
 	head = &outq->control_list;
 	if (quic_frame_stream(frame->type)) {
@@ -1104,13 +1104,16 @@ static void quic_outq_retransmit_frame(struct sock *sk,
 		outq->stream_list_len += frame->len;
 	}
 
-	/* Insert frame in priority order:
+	/* Insert frame in priority order, matching quic_outq_ctrl_tail():
 	 *
 	 *   Initial (level == 1) > Handshake (level == 2) > Application
-	 *   (level == 0); At same level: first packet number used less > first
-	 *   packet number used greater > first packet number used negative.
+	 *   (level == 0); at same level: lower packet number first, then
+	 *   not-yet-sent (number < 0) last.  A retransmitted frame is always
+	 *   ack-eliciting, so keep it behind any higher-priority (Ping,
+	 *   Non-ack-eliciting) frame already queued.
 	 */
 	f_prio = quic_level_prio(frame->level);
+	prio = quic_frame_prio(frame->type);
 	list_for_each_entry(pos, head, list) {
 		p_prio = quic_level_prio(pos->level);
 
@@ -1120,6 +1123,8 @@ static void quic_outq_retransmit_frame(struct sock *sk,
 			head = &pos->list;
 			break;
 		}
+		if (prio > quic_frame_prio(pos->type))
+			continue;
 		if (pos->number < 0 || frame->number < pos->number) {
 			head = &pos->list;
 			break;
