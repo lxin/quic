@@ -734,7 +734,7 @@ static __init int quic_init(void)
 
 	quic_frame_cachep =
 		kmem_cache_create("quic_frame", sizeof(struct quic_frame),
-				  0, SLAB_HWCACHE_ALIGN | SLAB_ACCOUNT, NULL);
+				  0, SLAB_HWCACHE_ALIGN, NULL);
 	if (!quic_frame_cachep)
 		goto err;
 
