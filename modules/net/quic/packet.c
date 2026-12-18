@@ -2165,6 +2165,7 @@ static int quic_packet_app_process(struct sock *sk, struct sk_buff *skb,
 	if (!taglen) { /* Indicates disable_1rtt_encryption was negotiated. */
 		cb->number_len = quic_hdr(skb)->pnl + 1;
 		cb->resume = 1;
+		cb->crypto_err = 0;
 	}
 	/* Associate skb with sk to ensure sk is valid during async decryption
 	 * completion.
