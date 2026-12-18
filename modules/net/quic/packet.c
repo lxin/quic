@@ -1950,23 +1950,24 @@ out:
 	return 0;
 }
 
-/* Check if the packet arrived on an alternate path. If so and no alternate
- * connection ID is available, sends a RETIRE_CONNECTION_ID frame to request a
- * new one.
+/* Detect the arrival path for every packet so responses go back on the same
+ * path. Act on migration only for the latest PN seen: if it arrived on an
+ * alternate path and no alternate connection ID is available, send a
+ * RETIRE_CONNECTION_ID frame to request a new one.
  */
 static int quic_packet_path_alt_detect(struct sock *sk, struct sk_buff *skb,
 				       gfp_t gfp)
 {
+	struct quic_pnspace *space = quic_pnspace(sk, QUIC_CRYPTO_APP);
 	struct quic_conn_id_set *source = quic_source(sk);
 	struct quic_conn_id_set *dest = quic_dest(sk);
 	struct quic_packet *packet = quic_packet(sk);
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
 	u64 seqno;
 
-	/* Detect alternate path if migration occurred. */
 	cb->path = quic_path_detect_alt(quic_paths(sk), &packet->daddr,
 					&packet->saddr, sk);
-	if (!cb->path ||
+	if (cb->number < space->max_pn_seen || !cb->path ||
 	    quic_conn_id_select_alt(dest, cb->seqno == source->active->number))
 		return 0;
 
@@ -2242,12 +2243,9 @@ static int quic_packet_app_process(struct sock *sk, struct sk_buff *skb,
 		goto err;
 	}
 
-	if (cb->number >= space->max_pn_seen) {
-		/* Only detect migration on the latest PN seen. */
-		err = quic_packet_path_alt_detect(sk, skb, gfp);
-		if (err)
-			goto err;
-	}
+	err = quic_packet_path_alt_detect(sk, skb, gfp);
+	if (err)
+		goto err;
 
 	/* Prepare a 'coalesced' frame for parsing and processing. */
 	frame.data = skb->data + cb->number_offset + cb->number_len;
