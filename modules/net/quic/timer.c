@@ -41,6 +41,10 @@ void quic_timer_sack_handler(struct sock *sk)
 	if (quic_is_closed(sk))
 		return;
 
+	/* Re-armed after it fired: this deferred run is stale, skip it. */
+	if (timer_pending(quic_timer(sk, QUIC_TIMER_SACK)))
+		return;
+
 	if (inq->sack_flag == QUIC_SACK_FLAG_NONE) {
 		/* Idle timer expired, close the connection. */
 		quic_inq_event_recv(sk, QUIC_EVENT_CONNECTION_CLOSE, &c,
