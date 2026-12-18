@@ -2506,6 +2506,21 @@ static int quic_sock_set_crypto_secret(struct sock *sk, void *kopt, u32 len)
 		return -EINVAL;
 	}
 
+	/* rfc9001#section-4.1.3:
+	 *
+	 * When TLS provides keys for a higher encryption level, if there is
+	 * data from a previous encryption level that TLS has not consumed,
+	 * this MUST be treated as a connection error of type
+	 * PROTOCOL_VIOLATION.
+	 */
+	if (!s.send && s.level != QUIC_CRYPTO_EARLY &&
+	    quic_inq_crypto_pending(sk, s.level)) {
+		memzero_explicit(s.secret, sizeof(s.secret));
+		quic_outq_transmit_close(sk, 0,
+					 QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION);
+		return -EPROTO;
+	}
+
 	/* Install keys into the crypto context. */
 	err = quic_crypto_set_secret(crypto, &s, packet->version);
 	memzero_explicit(s.secret, sizeof(s.secret));
