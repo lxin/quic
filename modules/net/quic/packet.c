@@ -269,7 +269,7 @@ void quic_packet_rcv_err_pmtu(struct sock *sk)
 	if (quic_is_closed(sk))
 		return;
 
-	info = clamp(paths->mtu_info, QUIC_PATH_MIN_PMTU, QUIC_PATH_MAX_PMTU);
+	info = min_t(u32, paths->mtu_info, QUIC_PATH_MAX_PMTU);
 	/* If PLPMTUD is not enabled, update MSS using route and ICMP info. */
 	if (!paths->plpmtud_interval) {
 		/* Ensure we have a dst cached for update_pmtu().
@@ -320,7 +320,13 @@ static int quic_packet_rcv_err(struct sock *sk, struct sk_buff *skb)
 	if (!sk)
 		return -ENOENT;
 
-	if (quic_get_mtu_info(skb, &info) || !quic_sk_accept_pmtu(sk, skb)) {
+	/* rfc9000#section-14.2.1:
+	 *
+	 * An endpoint MUST ignore an ICMP message that claims the PMTU has
+	 * decreased below QUIC's smallest allowed maximum datagram size.
+	 */
+	if (quic_get_mtu_info(skb, &info) || !quic_sk_accept_pmtu(sk, skb) ||
+	    info < quic_encap_len(&daddr) + QUIC_MIN_UDP_PAYLOAD) {
 		sock_put(sk);
 		return 0;
 	}
