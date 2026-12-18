@@ -75,7 +75,6 @@ struct quic_path_group {
 	/* Path validation (rfc9000#section-8.2) */
 	u8 entropy[QUIC_PATH_ENTROPY_LEN]; /* Entropy for PATH_CHALLENGE */
 	struct quic_path path[2]; /* Active path (0) and alternate path (1) */
-	seqcount_t path_seq;      /* Protects path[0] during swap */
 	struct flowi fl;          /* Flow info from routing decisions */
 
 	/* Anti-amplification limit (rfc9000#section-8) */
@@ -97,12 +96,14 @@ struct quic_path_group {
 	u32 plpmtud_interval;   /* Time interval for the PLPMTUD probe timer */
 	u32 keepalive_interval; /* Time interval to maintain path liveness */
 
+	seqcount_t path_seq; /* Protects path[0] and retry(_dcid) during swap */
+	u8 retry;            /* Retry used in initial packet */
+
 	u8 ecn_probes;  /* ECN probe counter */
 	u8 serv_scid:1; /* Server SCID adopted as DCID from first Initial */
 	u8 validated:1; /* Path validated with PATH_RESPONSE */
 	u8 blocked:1;   /* Blocked by anti-amplification limit */
 	u8 version:1;   /* Version negotiation performed */
-	u8 retry:1;     /* Retry used in initial packet */
 
 	/* Connection Migration (rfc9000#section-9) */
 	u8 disable_saddr_alt:1; /* Remote disable_active_migration parameter */

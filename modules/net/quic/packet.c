@@ -1348,9 +1348,18 @@ static int quic_packet_retry_process(struct sock *sk, struct sk_buff *skb)
 	 * retry_source_connection_id transport parameter.
 	 *
 	 * (Save conn ID for authenticating this transport parameter later).
+	 *
+	 * Update retry and retry_dcid under path_seq so the lockless reader in
+	 * quic_sock_lookup() cannot observe retry set with a stale retry_dcid.
 	 */
+	local_bh_disable();
+	preempt_disable_nested();
+	write_seqcount_begin(&paths->path_seq);
 	paths->retry = 1;
 	paths->retry_dcid = *active;
+	write_seqcount_end(&paths->path_seq);
+	preempt_enable_nested();
+	local_bh_enable();
 	/* rfc9000#section-17.2.5.2:
 	 *
 	 * The client responds to a Retry packet with an Initial packet that
