@@ -1399,10 +1399,10 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 	msginfo.stream = stream;
 	msginfo.msg = &msg->msg_iter;
 	msginfo.flags = sinfo.stream_flags;
-	flags |= sinfo.stream_flags;
 
 	do {
-		if (!quic_sock_stream_writable(sk, stream, flags, len, gfp)) {
+		if (!quic_sock_stream_writable(sk, stream, sinfo.stream_flags,
+					       len, gfp)) {
 			if (outq->force_delay) {
 				outq->force_delay = 0;
 				quic_outq_transmit(sk, gfp);
