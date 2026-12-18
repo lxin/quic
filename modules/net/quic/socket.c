@@ -209,15 +209,15 @@ begin:
 		if (net != sock_net(tmp))
 			continue;
 		paths = quic_paths(tmp);
-		odcid = quic_path_orig_dcid(paths);
 
-		/* Protect path[0] reads with seqcount retry to detect torn
-		 * reads during concurrent quic_path_swap(). The seqcount
-		 * ensures we either see a consistent old or new path, never
-		 * a mix of both.
+		/* Protect path[0] and retry/retry_dcid reads with seqcount
+		 * retry to detect torn reads during a concurrent
+		 * quic_path_swap() or Retry update. The seqcount ensures we
+		 * either see a consistent old or new value, never a mix.
 		 */
 		do {
 			seq = read_seqcount_begin(&paths->path_seq);
+			odcid = quic_path_orig_dcid(paths);
 			path_sa = quic_path_saddr(paths, 0);
 			path_da = quic_path_daddr(paths, 0);
 			match = (quic_cmp_sk_addr(tmp, path_sa, sa) &&
