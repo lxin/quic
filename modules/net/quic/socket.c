@@ -603,7 +603,7 @@ static void quic_destroy_sock(struct sock *sk)
 
 	quic_stream_free(quic_streams(sk));
 
-	quic_data_free(quic_ticket(sk));
+	quic_data_free_sensitive(quic_ticket(sk));
 	quic_data_free(quic_token(sk));
 
 	sk_sockets_allocated_dec(sk);
@@ -2435,10 +2435,18 @@ static int quic_sock_set_token(struct sock *sk, void *data, u32 len)
 
 static int quic_sock_set_session_ticket(struct sock *sk, u8 *data, u32 len)
 {
+	struct quic_data *ticket = quic_ticket(sk);
+
 	if (len < QUIC_TICKET_MIN_LEN || len > QUIC_TICKET_MAX_LEN)
 		return -EINVAL;
 
-	return quic_data_dup(quic_ticket(sk), data, len, GFP_KERNEL);
+	data = kmemdup(data, len, GFP_KERNEL);
+	if (!data)
+		return -ENOMEM;
+	quic_data_free_sensitive(ticket);
+	ticket->data = data;
+	ticket->len = len;
+	return 0;
 }
 
 static int quic_sock_set_transport_params_ext(struct sock *sk, u8 *p, u32 len)
@@ -2553,7 +2561,7 @@ static int quic_sock_set_crypto_secret(struct sock *sk, void *kopt, u32 len)
 	 * allowing reception of fresh NewSessionTicket message and regular
 	 * token in NEW_TOKEN frames from the peer during handshake completion.
 	 */
-	quic_data_free(quic_ticket(sk));
+	quic_data_free_sensitive(quic_ticket(sk));
 	quic_data_free(quic_token(sk));
 	if (!list_empty(&inq->early_list)) {
 		/* If any 0-RTT data was buffered (early_list), move it to the

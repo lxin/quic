@@ -177,6 +177,16 @@ static inline void quic_data_free(struct quic_data *d)
 	d->len = 0;
 }
 
+/* For data holding secrets, such as the session ticket master key or the
+ * client's session data.
+ */
+static inline void quic_data_free_sensitive(struct quic_data *d)
+{
+	kfree_sensitive(d->data);
+	d->data = NULL;
+	d->len = 0;
+}
+
 static inline u64 quic_ktime_get_us(void)
 {
 	return ktime_to_us(ktime_get());

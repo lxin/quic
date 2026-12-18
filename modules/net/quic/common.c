@@ -430,7 +430,7 @@ int quic_data_append(struct quic_data *to, u8 *data, u32 len, gfp_t gfp)
 	p = quic_put_data(p, to->data, to->len);
 	p = quic_put_data(p, data, len);
 
-	kfree(to->data);
+	kfree_sensitive(to->data); /* Only used for the session ticket. */
 	to->len = to->len + len;
 	to->data = p - to->len;
 	return 0;

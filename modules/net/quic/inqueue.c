@@ -449,7 +449,7 @@ static void quic_inq_handshake_tail(struct sock *sk, struct quic_frame *frame,
 		if (quic_data_append(ticket, frame->data, frame->bytes, gfp)) {
 			pr_debug("%s: offset: %llu, len: %u\n", __func__,
 				 crypto->recv_offset, frame->bytes);
-			quic_data_free(ticket);
+			quic_data_free_sensitive(ticket);
 			goto out;
 		}
 
