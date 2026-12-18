@@ -127,7 +127,7 @@ struct quic_frame {
 	u16 dlen;    /* Length of the data buffer */
 	u16 len;     /* Total frame length including appended fragments */
 	u16 type;    /* Frame type identifier */
-	u8  level;   /* Packet number space: Initial, Handshake, or App */
+	u8  level;   /* Encryption level (may be EARLY) or PN space */
 
 	u8  ack_eliciting:1; /* Frame requires acknowledgment */
 	u8  transmitted:1;   /* Frame is in the transmitted queue */
