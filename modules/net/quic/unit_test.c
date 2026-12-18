@@ -1083,6 +1083,65 @@ static void quic_cong_test3(struct kunit *test)
 	KUNIT_EXPECT_EQ(test, cong.window, 37802);
 }
 
+/* RTT values up to the range of a u32 in microseconds (about 71 minutes): the
+ * PTO, the loss delay and the persistent congestion duration exceed 32 bits.
+ */
+static void quic_cong_test4(struct kunit *test)
+{
+	struct quic_cong cong = {};
+	u64 time;
+
+	cong.max_ack_delay = 25000;
+	quic_cong_set_mss(&cong, 1400);
+
+	quic_cong_set_algo(&cong, QUIC_CONG_ALG_RENO);
+	quic_cong_set_srtt(&cong, 3600000000U);
+	KUNIT_EXPECT_EQ(test, cong.smoothed_rtt, 3600000000U);
+	KUNIT_EXPECT_EQ(test, cong.rttvar, 1800000000U);
+	KUNIT_EXPECT_EQ(test, cong.pto, 10800000000ULL);
+	KUNIT_EXPECT_EQ(test, cong.loss_delay, 4050000000ULL);
+
+	/* The first sample replaces the initial RTT. */
+	cong.time = 8000000000ULL;
+	time = cong.time - 3000000000U;
+	quic_cong_rtt_update(&cong, time, 0);
+	KUNIT_EXPECT_EQ(test, cong.latest_rtt, 3000000000U);
+	KUNIT_EXPECT_EQ(test, cong.min_rtt, 3000000000U);
+	KUNIT_EXPECT_EQ(test, cong.smoothed_rtt, 3000000000U);
+	KUNIT_EXPECT_EQ(test, cong.rttvar, 1500000000U);
+	KUNIT_EXPECT_EQ(test, cong.pto, 9000000000ULL);
+	KUNIT_EXPECT_EQ(test, cong.loss_delay, 3375000000ULL);
+
+	time = cong.time - 4000000000U;
+	quic_cong_rtt_update(&cong, time, 0);
+	KUNIT_EXPECT_EQ(test, cong.latest_rtt, 4000000000U);
+	KUNIT_EXPECT_EQ(test, cong.min_rtt, 3000000000U);
+	KUNIT_EXPECT_EQ(test, cong.smoothed_rtt, 3125000000U);
+	KUNIT_EXPECT_EQ(test, cong.rttvar, 1343750000U);
+	KUNIT_EXPECT_EQ(test, cong.pto, 8500000000ULL);
+	KUNIT_EXPECT_EQ(test, cong.loss_delay, 4500000000ULL);
+
+	/* A sample above the range of the RTT variables is ignored. */
+	time = cong.time - 4300000000ULL;
+	quic_cong_rtt_update(&cong, time, 0);
+	KUNIT_EXPECT_EQ(test, cong.latest_rtt, 4000000000U);
+	KUNIT_EXPECT_EQ(test, cong.smoothed_rtt, 3125000000U);
+	KUNIT_EXPECT_EQ(test, cong.pto, 8500000000ULL);
+
+	/* Persistent congestion: (pto + max_ack_delay) * 3 = 25500075000 */
+	cong.time = 40000000000ULL;
+	time = cong.time;
+	cong.pc_start_time = time - 25500075000ULL;
+	quic_cong_on_packet_lost(&cong, time, 1400, 0);
+	KUNIT_EXPECT_EQ(test, cong.pc_detected, 0);
+	KUNIT_EXPECT_EQ(test, quic_cong_in_recovery(&cong, time), true);
+
+	cong.pc_start_time = time - 25500075001ULL;
+	quic_cong_on_packet_lost(&cong, time, 1400, 0);
+	KUNIT_EXPECT_EQ(test, cong.pc_detected, 1);
+	KUNIT_EXPECT_EQ(test, cong.window, cong.min_window);
+}
+
 static struct kunit_case quic_test_cases[] = {
 	KUNIT_CASE(quic_pnspace_test1),
 	KUNIT_CASE(quic_pnspace_test2),
@@ -1091,6 +1150,7 @@ static struct kunit_case quic_test_cases[] = {
 	KUNIT_CASE(quic_cong_test1),
 	KUNIT_CASE(quic_cong_test2),
 	KUNIT_CASE(quic_cong_test3),
+	KUNIT_CASE(quic_cong_test4),
 	{}
 };
 

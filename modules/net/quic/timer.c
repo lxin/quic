@@ -100,7 +100,7 @@ void quic_timer_path_handler(struct sock *sk)
 		if (paths->alt_probes++ < QUIC_MAX_ALT_PROBES) {
 			quic_outq_transmit_frame(sk, QUIC_FRAME_PATH_CHALLENGE,
 						 NULL, 1, false, gfp);
-			timeout = max_t(u32, quic_cong(sk)->pto * 2,
+			timeout = max_t(u64, quic_cong(sk)->pto * 2,
 					QUIC_MIN_PATH_TIMEOUT);
 			goto out;
 		}
@@ -156,6 +156,18 @@ static enum hrtimer_restart quic_timer_pace_timeout(struct hrtimer *hr)
 	return HRTIMER_NORESTART;
 }
 
+/* Convert a timeout in microseconds to jiffies.  usecs_to_jiffies() takes an
+ * unsigned int, which a PTO or a path timeout derived from a long RTT exceeds.
+ */
+static unsigned long quic_timer_jiffies(u64 timeout)
+{
+	if (timeout <= U32_MAX)
+		return usecs_to_jiffies((u32)timeout);
+
+	timeout = nsecs_to_jiffies64(timeout * NSEC_PER_USEC) + 1;
+	return (unsigned long)min_t(u64, timeout, MAX_JIFFY_OFFSET);
+}
+
 void quic_timer_reset(struct sock *sk, u8 type, u64 timeout)
 {
 	struct timer_list *t = quic_timer(sk, type);
@@ -163,7 +175,7 @@ void quic_timer_reset(struct sock *sk, u8 type, u64 timeout)
 	/* Note that type must never be QUIC_TIMER_PACE for this helper. */
 	if (WARN_ON_ONCE(type == QUIC_TIMER_PACE))
 		return;
-	if (timeout && !mod_timer(t, jiffies + usecs_to_jiffies(timeout)))
+	if (timeout && !mod_timer(t, jiffies + quic_timer_jiffies(timeout)))
 		sock_hold(sk);
 }
 
@@ -185,7 +197,7 @@ void quic_timer_start(struct sock *sk, u8 type, u64 timeout)
 
 	t = quic_timer(sk, type);
 	if (timeout && !timer_pending(t)) {
-		if (!mod_timer(t, jiffies + usecs_to_jiffies(timeout)))
+		if (!mod_timer(t, jiffies + quic_timer_jiffies(timeout)))
 			sock_hold(sk);
 	}
 }

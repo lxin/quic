@@ -14,7 +14,7 @@
 #define QUIC_KGRANULARITY			1000U
 
 #define QUIC_RTT_INIT		333000U
-#define QUIC_RTT_MAX		6000000U
+#define QUIC_RTT_MAX		U32_MAX
 #define QUIC_RTT_MIN		QUIC_KGRANULARITY
 
 /* rfc9002#section-7.3: Congestion Control States
@@ -52,7 +52,7 @@ struct quic_cong {
 	u32 latest_rtt;      /* Latest RTT sample */
 	u32 min_rtt;         /* Lowest observed RTT */
 	u32 rttvar;          /* RTT variation */
-	u32 pto;             /* Probe timeout */
+	u64 pto;             /* Probe timeout */
 
 	/* Timing & pacing */
 	u64 first_rtt_time;  /* First RTT sample timestamp */
@@ -65,7 +65,7 @@ struct quic_cong {
 	/* Congestion window */
 	u32 max_window;      /* Max growth cap */
 	u32 min_window;      /* Min window limit */
-	u32 loss_delay;      /* Time before marking loss */
+	u64 loss_delay;      /* Time before marking loss */
 	u32 ssthresh;        /* Slow start threshold */
 	u32 window;          /* Bytes in flight allowed */
 	u32 mss;             /* QUIC MSS (excl. UDP) */

@@ -82,7 +82,7 @@ struct quic_pnspace {
 	u64 loss_time;         /* Timestamp the packet can be declared lost */
 	s64 next_pn;           /* Next PN to send */
 
-	u32 max_time_limit; /* Time threshold to trigger pn_map advance */
+	u64 max_time_limit; /* Time threshold to trigger pn_map advance */
 	u32 inflight;       /* Ack-eliciting bytes in flight */
 };
 
