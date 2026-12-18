@@ -2465,8 +2465,12 @@ static int quic_sock_set_transport_params_ext(struct sock *sk, u8 *p, u32 len)
 	}
 
 	quic_sock_apply_transport_param(sk, &param);
+	quic_outq(sk)->params_received = 1;
 	return 0;
 }
+
+/* rfc8446#section-6: missing_extension alert, sent as a CRYPTO_ERROR. */
+#define TLS_ALERT_MISSING_EXTENSION	109
 
 static int quic_sock_set_crypto_secret(struct sock *sk, void *kopt, u32 len)
 {
@@ -2504,6 +2508,14 @@ static int quic_sock_set_crypto_secret(struct sock *sk, void *kopt, u32 len)
 	if ((s.send ? crypto->send_ready : crypto->recv_ready)) {
 		memzero_explicit(s.secret, sizeof(s.secret));
 		return -EINVAL;
+	}
+
+	/* rfc9001#section-8.2: transport parameters are required. */
+	if (s.level == QUIC_CRYPTO_APP && !outq->params_received) {
+		memzero_explicit(s.secret, sizeof(s.secret));
+		quic_outq_transmit_close(sk, 0, QUIC_TRANSPORT_ERROR_CRYPTO +
+					 TLS_ALERT_MISSING_EXTENSION);
+		return -EPROTO;
 	}
 
 	/* Install keys into the crypto context. */
