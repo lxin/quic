@@ -304,7 +304,7 @@ static int quic_conns_seq_show(struct seq_file *seq, void *v)
 
 	outq = quic_outq(sk);
 	seq_printf(seq, "%u\t%u\t%u\t%u\t%u\t%u\t%u\t", outq->window,
-		   quic_packet_mss(quic_packet(sk)), outq->inflight,
+		   quic_packet(sk)->mss, outq->inflight,
 		   READ_ONCE(sk->sk_wmem_queued), sk_rmem_alloc_get(sk),
 		   READ_ONCE(sk->sk_sndbuf), READ_ONCE(sk->sk_rcvbuf));
 
