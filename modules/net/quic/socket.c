@@ -534,6 +534,12 @@ static int quic_init_sock(struct sock *sk)
 	sock_set_flag(sk, SOCK_USE_WRITE_QUEUE);
 	sock_set_flag(sk, SOCK_RCU_FREE);
 
+	/* Process context only: socket(), and accept() via
+	 * quic_accept_sock_init(). The accept path allocates a fresh sock
+	 * rather than cloning, so nothing is inherited from the listener.
+	 */
+	quic_sk(sk)->kcov_handle = kcov_common_handle();
+
 	sk_sockets_allocated_inc(sk);
 	sock_prot_inuse_add(sock_net(sk), sk->sk_prot, 1);
 	INIT_LIST_HEAD(quic_reqs(sk));
@@ -3153,6 +3159,10 @@ out:
 
 static int quic_backlog_rcv(struct sock *sk, struct sk_buff *skb)
 {
+	/* No kcov section here: quic_accept_sock_exists() dispatches again onto
+	 * the accepted child from inside quic_packet_rcv()'s section, and kcov
+	 * forbids nested softirq sections.
+	 */
 	return quic_packet_process(sk, skb, GFP_ATOMIC);
 }
 

@@ -661,7 +661,9 @@ int quic_packet_rcv(struct sock *sk, struct sk_buff *skb, bool icmp)
 	} else {
 		/* Socket not busy: process immediately. */
 		QUIC_INC_STATS(net, QUIC_MIB_PKT_RCVFASTPATHS);
+		quic_kcov_remote_start(sk);
 		sk->sk_backlog_rcv(sk, skb); /* quic_backlog_rcv(). */
+		quic_kcov_remote_stop();
 	}
 	bh_unlock_sock(sk);
 	sock_put(sk);
