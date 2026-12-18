@@ -645,6 +645,9 @@ int quic_packet_rcv(struct sock *sk, struct sk_buff *skb, bool icmp)
 		goto err;
 	}
 
+	if (!quic_is_listen(sk))
+		sk_incoming_cpu_update(sk);
+
 	bh_lock_sock(sk);
 	if (sock_owned_by_user(sk)) {
 		/* Socket is busy (owned by user context): queue to backlog. */
