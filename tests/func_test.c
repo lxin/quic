@@ -810,7 +810,7 @@ static int do_client_connection_test(int sockfd)
 	printf("test2: PASS (retire source connection id 1)\n");
 
 	optlen = sizeof(info);
-	info.prior_to = 3;
+	info.prior_to = 2;
 	info.active = 5;
 	info.dest = 0;
 	ret = setsockopt(sockfd, SOL_QUIC, QUIC_SOCKOPT_CONNECTION_ID, &info, optlen);
@@ -933,7 +933,7 @@ static int do_client_connection_test(int sockfd)
 	printf("test8: PASS (retire dest connection id 1)\n");
 
 	optlen = sizeof(info);
-	info.prior_to = 3;
+	info.prior_to = 2;
 	info.active = 0;
 	info.dest = 1;
 	ret = setsockopt(sockfd, SOL_QUIC, QUIC_SOCKOPT_CONNECTION_ID, &info, optlen);
