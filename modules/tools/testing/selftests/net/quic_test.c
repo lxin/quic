@@ -1420,7 +1420,7 @@ static int test_connection(int connectfd, int acceptfd)
 	printf("[] Reject invalid active source CID (must exist)\n");
 
 	optlen = sizeof(info);
-	info.prior_to = 3;
+	info.prior_to = 2;
 	info.active = 5;
 	info.dest = 0;
 	if (setopt_fail(connectfd, QUIC_SOCKOPT_CONNECTION_ID, &info, optlen))
@@ -1456,7 +1456,7 @@ static int test_connection(int connectfd, int acceptfd)
 	printf("[] Reject invalid active destination CID (must exist)\n");
 
 	optlen = sizeof(info);
-	info.prior_to = 3;
+	info.prior_to = 2;
 	info.active = 5;
 	info.dest = 1;
 	if (setopt_fail(connectfd, QUIC_SOCKOPT_CONNECTION_ID, &info, optlen))
