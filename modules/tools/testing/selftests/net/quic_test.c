@@ -1387,7 +1387,7 @@ static int test_stream(int connectfd, int acceptfd)
 
 static int test_connection(int connectfd, int acceptfd)
 {
-	struct quic_connection_id_info info;
+	struct quic_connection_id_info info = {};
 	struct sockaddr_storage sa;
 	unsigned int optlen;
 	uint32_t flags;
@@ -1594,7 +1594,7 @@ static int test_connection(int connectfd, int acceptfd)
 
 static int test_notification(int connectfd, int acceptfd)
 {
-	struct quic_connection_id_info cinfo;
+	struct quic_connection_id_info cinfo = {};
 	struct quic_event_option event;
 	struct quic_stream_info info;
 	struct quic_errinfo errinfo;
