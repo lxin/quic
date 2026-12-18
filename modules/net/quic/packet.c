@@ -1826,6 +1826,8 @@ static int quic_packet_handshake_process(struct sock *sk, struct sk_buff *skb,
 			QUIC_INC_STATS(net, QUIC_MIB_PKT_INVFRMDROP);
 			break;
 		}
+		if (quic_is_closed(sk)) /* Drain after a CLOSE frame. */
+			goto out;
 		/* Mark packet number as received for ACK generation. */
 		err = quic_pnspace_mark(space, cb->number, gfp);
 		if (err)
@@ -1943,6 +1945,7 @@ next:
 		quic_packet_process_done(sk, ack_immediate, ack_eliciting, gfp);
 	if (err)
 		return quic_packet_process_error(sk, skb, err);
+out:
 	consume_skb(skb);
 	return 0;
 }
@@ -2255,6 +2258,10 @@ static int quic_packet_app_process(struct sock *sk, struct sk_buff *skb,
 	if (err) {
 		QUIC_INC_STATS(net, QUIC_MIB_PKT_INVFRMDROP);
 		goto err;
+	}
+	if (quic_is_closed(sk)) { /* Drain after a CLOSE frame. */
+		consume_skb(skb);
+		return 0;
 	}
 	/* Mark packet number as received for ACK generation. */
 	err = quic_pnspace_mark(space, cb->number, gfp);
