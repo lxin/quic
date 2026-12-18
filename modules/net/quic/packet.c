@@ -1300,7 +1300,7 @@ static int quic_packet_retry_process(struct sock *sk, struct sk_buff *skb)
 	 * Initial or Retry packet from the server, it MUST discard any
 	 * subsequent Retry packets that it receives.
 	 */
-	if (paths->ampl_rcvlen || paths->retry) {
+	if (paths->serv_scid || paths->retry) {
 		err = -EINVAL;
 		goto err;
 	}
@@ -1385,7 +1385,7 @@ static int quic_packet_version_process(struct sock *sk, struct sk_buff *skb)
 	 * received and successfully processed any other packet, including an
 	 * earlier Version Negotiation packet.
 	 */
-	if (paths->ampl_rcvlen || paths->retry || paths->version) {
+	if (paths->serv_scid || paths->retry || paths->version) {
 		err = -EINVAL;
 		goto err;
 	}
