@@ -640,6 +640,38 @@ EXPORT_SYMBOL_GPL(quic_crypto_encrypt);
  *
  * Return: 0 on success, -EINPROGRESS for async operation, or negative error.
  */
+/* rfc9001#section-6.4:
+ *
+ * An endpoint that successfully removes protection with old keys when newer
+ * keys were used for packets with lower packet numbers MUST treat this as a
+ * connection error of type KEY_UPDATE_ERROR.
+ *
+ * Either may arrive first, so track the largest packet number received with
+ * the old keys and the smallest one received with the new keys.  Both are
+ * stored plus one, with 0 meaning none.
+ */
+static int quic_crypto_key_phase_check(struct quic_crypto *crypto,
+				       struct quic_skb_cb *cb)
+{
+	u64 pn = cb->number + 1;
+
+	if (!crypto->key_pending || cb->key_phase != crypto->key_phase) {
+		if (crypto->key_update_pn && pn > crypto->key_update_pn)
+			goto err;
+		if (pn > crypto->key_old_pn)
+			crypto->key_old_pn = pn;
+		return 0;
+	}
+	if (pn < crypto->key_old_pn)
+		goto err;
+	if (!crypto->key_update_pn || pn < crypto->key_update_pn)
+		crypto->key_update_pn = pn;
+	return 0;
+err:
+	cb->errcode = QUIC_TRANSPORT_ERROR_KEY_UPDATE;
+	return -EPROTO;
+}
+
 int quic_crypto_decrypt(struct quic_crypto *crypto, struct sk_buff *skb,
 			gfp_t gfp)
 {
@@ -662,6 +694,7 @@ int quic_crypto_decrypt(struct quic_crypto *crypto, struct sk_buff *skb,
 				crypto->key_pending = 0;
 				crypto->key_update_time = 0;
 				crypto->key_update_send_time = 0;
+				crypto->key_update_pn = 0;
 			}
 			goto err;
 		}
@@ -716,6 +749,7 @@ int quic_crypto_decrypt(struct quic_crypto *crypto, struct sk_buff *skb,
 			crypto->key_pending = 0;
 			crypto->key_update_time = 0;
 			crypto->key_update_send_time = 0;
+			crypto->key_update_pn = 0;
 		}
 		goto err;
 	}
@@ -731,6 +765,9 @@ out:
 		crypto->key_derived = 0;
 		crypto->key_phase = !crypto->key_phase;
 	}
+	err = quic_crypto_key_phase_check(crypto, cb);
+	if (err)
+		return err;
 	/* rfc9001#section-6.1:
 	 *
 	 * An endpoint MUST retain old keys until it has successfully
@@ -745,6 +782,7 @@ out:
 			crypto->key_pending = 0;
 			crypto->key_update_time = 0;
 			crypto->key_update_send_time = 0;
+			crypto->key_update_pn = 0;
 		}
 	}
 	return 0;
