@@ -2514,6 +2514,9 @@ static int quic_sock_set_transport_params_ext(struct sock *sk, u8 *p, u32 len)
 	return 0;
 }
 
+/* rfc8446#section-6: missing_extension alert, sent as a CRYPTO_ERROR. */
+#define TLS_ALERT_MISSING_EXTENSION	109
+
 static int quic_sock_set_crypto_secret(struct sock *sk, void *kopt, u32 len)
 {
 	struct quic_path_group *paths = quic_paths(sk);
@@ -2528,6 +2531,7 @@ static int quic_sock_set_crypto_secret(struct sock *sk, void *kopt, u32 len)
 	struct sk_buff *skb;
 	union quic_addr *a;
 	bool cork = false;
+	u32 errcode;
 	int err;
 
 	if (!quic_is_establishing(sk))
@@ -2582,6 +2586,17 @@ static int quic_sock_set_crypto_secret(struct sock *sk, void *kopt, u32 len)
 		if (quic_is_closed(sk))
 			return -EPIPE;
 		return 0;
+	}
+
+	errcode = QUIC_TRANSPORT_ERROR_INTERNAL;
+	/* rfc9001#section-8.2: require the peer's transport parameters
+	 * extension; max_udp_payload_size is 0 until it is applied.
+	 */
+	if (!outq->max_udp_payload_size) {
+		errcode = QUIC_TRANSPORT_ERROR_CRYPTO +
+			  TLS_ALERT_MISSING_EXTENSION;
+		err = -EPROTO;
+		goto err;
 	}
 
 	if (s.send) {
@@ -2690,7 +2705,7 @@ out:
 		quic_outq_update_loss_timer(sk);
 	return 0;
 err:
-	quic_outq_transmit_close(sk, 0, QUIC_TRANSPORT_ERROR_INTERNAL);
+	quic_outq_transmit_close(sk, 0, errcode);
 	return err;
 }
 
