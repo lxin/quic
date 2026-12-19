@@ -2342,6 +2342,13 @@ static int quic_sock_set_transport_param(struct sock *sk, void *kopt, u32 len)
 	param.remote = !!p.remote;
 	quic_sock_fetch_transport_param(sk, &param);
 
+	if (p.remote) {
+		/* rfc9000#section-7.4.1: not to be remembered. */
+		p.ack_delay_exponent = 0;
+		p.max_ack_delay = 0;
+		p.stateless_reset = 0;
+	}
+
 	err = quic_param_check_and_copy(&p, &param);
 	if (err)
 		return err;
