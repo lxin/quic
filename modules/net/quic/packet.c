@@ -1410,7 +1410,8 @@ static int quic_packet_version_process(struct sock *sk, struct sk_buff *skb)
 	}
 	hlen = QUIC_LONG_HLEN(&packet->dcid, &packet->scid);
 	len = skb->len - hlen;
-	if (len < QUIC_VERSION_LEN) {
+	/* rfc8999#section-6: ignore an empty or truncated version list. */
+	if (len < QUIC_VERSION_LEN || len % QUIC_VERSION_LEN) {
 		err = -EINVAL;
 		goto err;
 	}
