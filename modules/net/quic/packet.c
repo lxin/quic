@@ -1584,6 +1584,9 @@ static int quic_packet_handshake_header_process(struct sock *sk,
 			quic_packet_version_process(sk, skb);
 		return -EINPROGRESS;
 	}
+	/* rfc9000#section-17.2, rfc9287#section-3: Fixed Bit. */
+	if (!quic_hshdr(skb)->fixed && !quic_inq(sk)->grease_quic_bit)
+		return -EINVAL;
 	/* Read Packet Type. */
 	type = quic_packet_version_get_type(version, type);
 	if (version != packet->version) {
