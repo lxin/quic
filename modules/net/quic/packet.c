@@ -1658,6 +1658,32 @@ out:
 	return err;
 }
 
+/* Send or schedule ACKs and re-arm the receive-side timers after processing. */
+static void quic_packet_process_done(struct sock *sk, bool ack_immediate,
+				     bool ack_eliciting, gfp_t gfp)
+{
+	struct quic_path_group *paths = quic_paths(sk);
+	struct quic_inqueue *inq = quic_inq(sk);
+
+	if (ack_immediate) {
+		quic_outq_transmit(sk, gfp);
+		goto out;
+	}
+	if (inq->sack_flag == QUIC_SACK_FLAG_NONE && ack_eliciting) {
+		/* Delay ACK to bundle it with TLS messages from userspace. */
+		quic_timer_reset(sk, QUIC_TIMER_SACK, inq->max_ack_delay);
+		inq->sack_flag = QUIC_SACK_FLAG_XMIT;
+	}
+out:
+	/* rfc9000#section-10.1: restart idle timer for a processed packet. */
+	if (inq->sack_flag == QUIC_SACK_FLAG_NONE)
+		quic_timer_reset(sk, QUIC_TIMER_IDLE, inq->timeout);
+	/* Shared path timer: keepalive when not ALT probing. */
+	if (!quic_path_alt_state(paths, QUIC_PATH_ALT_PROBING))
+		quic_timer_reset(sk, QUIC_TIMER_PATH,
+				paths->keepalive_interval);
+}
+
 /* Process an incoming long-header QUIC packet during the handshake phase. This
  * packet may be a coalesced packet, including multiple long headers and a
  * trailing short header.
@@ -1669,7 +1695,6 @@ static int quic_packet_handshake_process(struct sock *sk, struct sk_buff *skb,
 	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_packet *packet = quic_packet(sk);
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
-	struct quic_inqueue *inq = quic_inq(sk);
 	struct quic_cong *cong = quic_cong(sk);
 	bool is_serv = quic_is_serv(sk);
 	struct net *net = sock_net(sk);
@@ -1915,25 +1940,8 @@ next:
 		paths->blocked = 0;
 		quic_outq_update_loss_timer(sk);
 	}
-	if (ack_immediate) {
-		quic_outq_transmit(sk, gfp);
-		goto out;
-	}
-	if (inq->sack_flag == QUIC_SACK_FLAG_NONE && ack_eliciting) {
-		/* ACKs are not sent immediately, as they are typically bundled
-		 * with other TLS messages from userspace. If userspace doesn't
-		 * send anything, start the ack_delay timer to ensure ACKs are
-		 * eventually transmitted.
-		 */
-		quic_timer_reset(sk, QUIC_TIMER_SACK, inq->max_ack_delay);
-		inq->sack_flag = QUIC_SACK_FLAG_XMIT;
-	}
-out:
-	/* Shared path timer: keepalive when accepted and not ALT probing. */
-	if (accepted && !quic_path_alt_state(paths, QUIC_PATH_ALT_PROBING))
-		quic_timer_reset(sk, QUIC_TIMER_PATH,
-				 paths->keepalive_interval);
-
+	if (accepted)
+		quic_packet_process_done(sk, ack_immediate, ack_eliciting, gfp);
 	if (err)
 		return quic_packet_process_error(sk, skb, err);
 	consume_skb(skb);
@@ -2018,7 +2026,6 @@ static int quic_packet_app_process_done(struct sock *sk, struct sk_buff *skb,
 {
 	struct quic_pnspace *space = quic_pnspace(sk, QUIC_CRYPTO_APP);
 	struct quic_stream_table *streams = quic_streams(sk);
-	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_packet *packet = quic_packet(sk);
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
 	struct quic_inqueue *inq = quic_inq(sk);
@@ -2077,26 +2084,9 @@ static int quic_packet_app_process_done(struct sock *sk, struct sk_buff *skb,
 	space->sack_pending = 1;
 
 out:
-	if (quic_is_established(sk)) {
-		/* If connection is established, send ACKs immediately.  Reuse
-		 * ack_delay as an idle timer.
-		 */
-		if (inq->sack_flag == QUIC_SACK_FLAG_NONE)
-			quic_timer_reset(sk, QUIC_TIMER_IDLE, inq->timeout);
-		quic_outq_transmit(sk, gfp);
-	} else if (inq->sack_flag == QUIC_SACK_FLAG_NONE) {
-		/* If not yet established, ACKs are not sent immediately, as
-		 * they are typically bundled with other TLS messages from
-		 * userspace. If userspace doesn't send anything, start the
-		 * ack_delay timer to ensure ACKs are eventually transmitted.
-		 */
-		inq->sack_flag = QUIC_SACK_FLAG_XMIT;
-		quic_timer_reset(sk, QUIC_TIMER_SACK, inq->max_ack_delay);
-	}
-	/* Shared path timer: keepalive when not ALT probing. */
-	if (!quic_path_alt_state(paths, QUIC_PATH_ALT_PROBING))
-		quic_timer_reset(sk, QUIC_TIMER_PATH,
-				 paths->keepalive_interval);
+	/* If connection is established, send ACKs immediately. */
+	quic_packet_process_done(sk, quic_is_established(sk),
+				 packet->ack_eliciting, gfp);
 	consume_skb(skb);
 	return 0;
 }
