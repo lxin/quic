@@ -172,7 +172,7 @@ static inline int quic_data_cmp(struct quic_data *d1, struct quic_data *d2)
 
 static inline void quic_data_free(struct quic_data *d)
 {
-	kfree(d->data);
+	kfree_sensitive(d->data);
 	d->data = NULL;
 	d->len = 0;
 }
