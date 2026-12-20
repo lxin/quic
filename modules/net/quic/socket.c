@@ -1128,7 +1128,8 @@ static int quic_wait_for_send(struct sock *sk, long *timeo, int len)
 			/* Memory pressure, not lack of buffer space: no wakeup
 			 * is coming, so poll with a bounded timeout.
 			 */
-			vm_wait = get_random_u32_below(HZ / 5) + 2;
+			vm_wait = ((u64)get_random_u32() * (HZ / 5)) >> 32;
+			vm_wait += 2;
 			if (vm_wait > *timeo)
 				vm_wait = *timeo;
 			set_current_state(TASK_INTERRUPTIBLE);
@@ -1213,7 +1214,8 @@ static int quic_wait_for_stream_send(struct sock *sk,
 			 * block is memory pressure: no wakeup is coming, poll
 			 * with a bounded timeout.
 			 */
-			vm_wait = get_random_u32_below(HZ / 5) + 2;
+			vm_wait = ((u64)get_random_u32() * (HZ / 5)) >> 32;
+			vm_wait += 2;
 			if (vm_wait > *timeo)
 				vm_wait = *timeo;
 			set_current_state(TASK_INTERRUPTIBLE);
