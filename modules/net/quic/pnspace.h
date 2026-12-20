@@ -19,6 +19,14 @@
 #define QUIC_PNSPACE_NEXT_PN	0
 #define QUIC_PNSPACE_TIME_LIMIT	(333000 * 3)
 
+/* rfc9000#section-13.2.2 */
+#define QUIC_SACK_ELICITING_THRESHOLD	2
+/* After QUIC_SACK_WARMUP ack-eliciting packets, ACK only every
+ * QUIC_SACK_DECIMATE of them, as other stacks do, to save ACK processing.
+ */
+#define QUIC_SACK_WARMUP		100
+#define QUIC_SACK_DECIMATE		10
+
 enum {
 	QUIC_ECN_ECT1,
 	QUIC_ECN_ECT0,
@@ -67,6 +75,8 @@ struct quic_pnspace {
 	u8  need_sack;         /* Flag indicating a SACK frame should be sent */
 	u8  sack_path;         /* Path used for sending the SACK frame */
 	u8  sack_pending;      /* Delayed ACK pending */
+	u8  sack_eliciting;    /* ACK-eliciting packets received since last ACK */
+	u8  sack_rcvd;         /* ACK-eliciting packets received, up to warmup */
 
 	s64 last_max_pn_seen; /* Largest PN seen before pn_map advance */
 	u64 last_max_pn_time; /* Timestamp last_max_pn_seen was received */
@@ -85,6 +95,22 @@ struct quic_pnspace {
 	u32 max_time_limit; /* Time threshold to trigger pn_map advance */
 	u32 inflight;       /* Ack-eliciting bytes in flight */
 };
+
+/* Count an ack-eliciting packet received since the last ACK, saturating
+ * at the current threshold, and return true once an ACK is due.
+ */
+static inline bool quic_pnspace_sack_due(struct quic_pnspace *space)
+{
+	u8 thresh = QUIC_SACK_ELICITING_THRESHOLD;
+
+	if (space->sack_rcvd < QUIC_SACK_WARMUP)
+		space->sack_rcvd++;
+	else
+		thresh = QUIC_SACK_DECIMATE;
+	if (space->sack_eliciting < thresh)
+		space->sack_eliciting++;
+	return space->sack_eliciting >= thresh;
+}
 
 static inline void
 quic_pnspace_set_max_pn_acked_seen(struct quic_pnspace *space,
