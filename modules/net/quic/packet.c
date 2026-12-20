@@ -1821,10 +1821,11 @@ static int quic_packet_handshake_process(struct sock *sk, struct sk_buff *skb,
 		prev_max_pn = space->max_pn_seen;
 		err = quic_pnspace_check(space, cb->number);
 		if (err) {
-			if (err > 0) { /* ACK if PN already marked. */
-				packet->ack_eliciting = 1;
+			/* Discard a duplicate without an ACK, as in
+			 * quic_packet_app_process().
+			 */
+			if (err > 0)
 				goto skip;
-			}
 			QUIC_INC_STATS(net, QUIC_MIB_PKT_INVNUMDROP);
 			goto next;
 		}
@@ -2251,10 +2252,14 @@ static int quic_packet_app_process(struct sock *sk, struct sk_buff *skb,
 	prev_max_pn = space->max_pn_seen;
 	err = quic_pnspace_check(space, cb->number);
 	if (err) {
-		if (err > 0) { /* ACK if PN already marked. */
-			packet->ack_eliciting = 1;
+		/* rfc9000#section-12.3: discard a duplicate.  Do not ACK it, as
+		 * it may carry only ACK frames, and rfc9000#section-13.2.1 says
+		 * an endpoint MUST NOT send a non-ack-eliciting packet in
+		 * response to a non-ack-eliciting packet.  ACK ranges are
+		 * cumulative, so the next ACK still covers this packet number.
+		 */
+		if (err > 0)
 			goto out;
-		}
 		/* Drop if packet number is outside ACK tracking range. */
 		QUIC_INC_STATS(net, QUIC_MIB_PKT_INVNUMDROP);
 		goto err;
