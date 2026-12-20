@@ -844,11 +844,12 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level,
 			quic_pnspace_inc_ecn_acked(space, sent->ecn);
 		}
 
+		if (largest_time && !*largest_time)
+			*largest_time = sent->sent_time;
+
 		if (sent->number == ranges[0].largest) {
 			/* Update RTT if largest acknowledged is newly ACKed. */
 			quic_cong_rtt_update(cong, sent->sent_time, ack_delay);
-			if (largest_time)
-				*largest_time = sent->sent_time;
 
 			/* These two values derived from cong.pto. */
 			space->max_time_limit = cong->pto * 2;

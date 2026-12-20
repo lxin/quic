@@ -1190,10 +1190,10 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 	u8 *p = frame->data, level = frame->level;
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_cong *cong = quic_cong(sk);
-	u64 ecn_count[QUIC_ECN_MAX];
+	u64 ecn_count[QUIC_ECN_MAX], time = 0;
 	struct quic_pnspace *space;
-	s64 max_pn_acked, time = 0;
 	u32 len = frame->len;
+	s64 max_pn_acked;
 	int nr = 0;
 
 	if (!quic_get_var(&p, &len, &largest) ||
@@ -1283,6 +1283,9 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 	/* ACK all parsed ranges in one pass. */
 	quic_outq_transmitted_sack(sk, level, ranges, nr, delay, &time, gfp);
 	quic_pnspace_set_max_pn_acked_seen(space, ranges[0].largest);
+
+	if (!time) /* No RTT/ECN processing if nothing was acked. */
+		goto out;
 
 	if (type != QUIC_FRAME_ACK_ECN) {
 		/* ECN-marked packets acknowledged without ECN counts; skip
