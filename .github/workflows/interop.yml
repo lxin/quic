@@ -59,6 +59,7 @@ jobs:
 
           max=3
           [ ${{ matrix.impl }} = "quiche" ] && max=5 # rebind-addr and rebind-port fail because the path changes during the handshake with quiche
+          [ ${{ matrix.impl }} = "linuxquic" ] && max=0 # No failures are expected in self-interop tests
 
           python3 run.py -t onlyTests -c linuxquic -s ${{ matrix.impl }} | tee output.log # linuxquic -> impl
           awk -v max="$max" -F',' '/✕\(/ { match($0, /✕\((.*)\)/, a); if(split(a[1],b,",")>max) exit 1 }' output.log || exit 1 # Fail if failures > max
