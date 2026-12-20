@@ -1323,7 +1323,15 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 	 */
 	delay = min_t(u64, delay, U32_MAX >> outq->ack_delay_exponent);
 	delay <<= outq->ack_delay_exponent;
-	if (quic_is_established(sk) && delay > cong->max_ack_delay)
+	/* rfc9002#section-5.3:
+	 *
+	 * SHOULD ignore the peer's max_ack_delay until the handshake is
+	 * confirmed;
+	 *
+	 * MUST use the lesser of the acknowledgment delay and the peer's
+	 * max_ack_delay after the handshake is confirmed;
+	 */
+	if (quic_is_confirmed(sk) && delay > cong->max_ack_delay)
 		delay = cong->max_ack_delay;
 
 	/* rfc9002#section-7.8:
