@@ -348,8 +348,12 @@ bool quic_path_detect_alt(struct quic_path_group *paths, union quic_addr *sa,
 	if (!local && !remote)
 		return false;
 
-	if ((local && paths->disable_saddr_alt) ||
-	    (remote && paths->disable_daddr_alt))
+	/* rfc9000#section-9: if the peer migrates despite our
+	 * disable_active_migration, either drop its packets or validate the
+	 * new path.  Validate it, which also covers NAT rebinding and
+	 * migration after a preferred_address.
+	 */
+	if (local && paths->disable_saddr_alt)
 		return false;
 
 	if (!quic_path_saddr(paths, 1)->v4.sin_port)
