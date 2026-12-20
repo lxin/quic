@@ -2571,13 +2571,15 @@ static int quic_sock_set_crypto_secret(struct sock *sk, void *kopt, u32 len)
 
 	if (s.level != QUIC_CRYPTO_APP) {
 		if (s.send) { /* 0-RTT or Handshake send key is ready. */
-			/* If 0-RTT send key is ready, set data_level to EARLY.
-			 * This allows quic_outq_transmit_stream() to emit
-			 * stream frames in 0-RTT packets.
+			/* Enable 0-RTT stream frames, but only flush if the
+			 * Initial is already queued; else flushing here would
+			 * put 0-RTT packets ahead of the ClientHello.
 			 */
 			if (s.level == QUIC_CRYPTO_EARLY) {
 				outq->data_level = QUIC_CRYPTO_EARLY;
-				quic_outq_transmit(sk, gfp);
+				crypto = quic_crypto(sk, QUIC_CRYPTO_INITIAL);
+				if (crypto->send_offset)
+					quic_outq_transmit(sk, gfp);
 			}
 			return 0;
 		}
