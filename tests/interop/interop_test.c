@@ -1177,6 +1177,7 @@ static int http3_client(char *urls, const char *root, int testcase)
 	http_log_debug("HANDSHAKE DONE\n");
 
 	if (testcase == IOP_KEYUPDATE) {
+		sleep(1);
 		if (setsockopt(sockfd, SOL_QUIC, QUIC_SOCKOPT_KEY_UPDATE, NULL, 0)) {
 			http_log_error("socket setsockopt key update failed\n");
 			ret = -errno;
@@ -1591,6 +1592,7 @@ static int http09_client(char *urls, const char *sess_file, const char *tp_file,
 	}
 
 	if (testcase == IOP_KEYUPDATE) {
+		sleep(1);
 		if (setsockopt(sockfd, SOL_QUIC, QUIC_SOCKOPT_KEY_UPDATE, NULL, 0)) {
 			http_log_error("socket setsockopt key update failed\n");
 			ret = -errno;
