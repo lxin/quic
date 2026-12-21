@@ -143,7 +143,7 @@ static int quic_packet_version_change(struct sock *sk,
 		     test_bit(QUIC_RXQ_DEFERRED, &sk->sk_tsq_flags)))
 		return -EBUSY;
 
-	if (!crypto->recv_ready)
+	if (crypto->discarded)
 		return -EINVAL;
 
 	err = quic_crypto_initial_keys_install(crypto, dcid, version,
@@ -1634,11 +1634,6 @@ static int quic_packet_handshake_header_process(struct sock *sk,
 		err = quic_packet_get_token(&token, &p, &len); /* Read Token. */
 		if (err)
 			return err;
-		packet->level = QUIC_CRYPTO_INITIAL;
-		if (!quic_crypto(sk, QUIC_CRYPTO_INITIAL)->recv_ready) {
-			err = -ENOKEY;
-			goto out;
-		}
 		if (!is_serv && token.len) {
 			/* rfc9000#section-17.2.2:
 			 *
@@ -1651,11 +1646,20 @@ static int quic_packet_handshake_header_process(struct sock *sk,
 			cb->errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
 			return -EINVAL;
 		}
+		crypto = quic_crypto(sk, QUIC_CRYPTO_INITIAL);
+		if (crypto->discarded) {
+			err = -ENOKEY;
+			goto out;
+		}
+		packet->level = QUIC_CRYPTO_INITIAL;
 		break;
 	case QUIC_PACKET_HANDSHAKE:
-		if (!quic_crypto(sk, QUIC_CRYPTO_HANDSHAKE)->recv_ready) {
-			if (quic_is_established(sk))
-				return -EINVAL;
+		crypto = quic_crypto(sk, QUIC_CRYPTO_HANDSHAKE);
+		if (crypto->discarded) {
+			err = -ENOKEY;
+			goto out;
+		}
+		if (!crypto->recv_ready) {
 			/* Queue to backlog until Handshake keys are ready. */
 			quic_packet_backlog_tail(sk, skb);
 			return -EINPROGRESS;
@@ -1665,9 +1669,12 @@ static int quic_packet_handshake_header_process(struct sock *sk,
 	case QUIC_PACKET_0RTT:
 		if (!is_serv)
 			return -EINVAL;
-		if (!quic_crypto(sk, QUIC_CRYPTO_EARLY)->recv_ready) {
-			if (quic_is_established(sk))
-				return -EINVAL;
+		crypto = quic_crypto(sk, QUIC_CRYPTO_EARLY);
+		if (crypto->discarded) {
+			err = -ENOKEY;
+			goto out;
+		}
+		if (!crypto->recv_ready) {
 			/* Queue to backlog until 0-RTT keys are ready. */
 			quic_packet_backlog_tail(sk, skb);
 			return -EINPROGRESS;
