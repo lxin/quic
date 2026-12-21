@@ -57,6 +57,7 @@ int quic_inq_dgram_recv(struct sock *sk, struct quic_frame *frame);
 void quic_inq_list_purge(struct sock *sk, struct list_head *head,
 			 struct quic_stream *stream);
 void quic_inq_data_rfree(int len, struct sock *sk);
+bool quic_inq_has_crypto_data(struct sock *sk);
 
 void quic_inq_flow_control(struct sock *sk, struct quic_stream *stream,
 			   u32 bytes, gfp_t gfp);

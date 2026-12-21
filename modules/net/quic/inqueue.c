@@ -619,6 +619,27 @@ void quic_inq_get_param(struct sock *sk, struct quic_transport_param *p)
 	p->max_data = inq->max_data;
 }
 
+/* Whether TLS has CRYPTO data of a level below the one being installed left
+ * to consume.  That level's data cannot be queued before its RX key is set,
+ * so any CRYPTO data out of order, or any non-APP CRYPTO data not read yet,
+ * is from a lower level.  CRYPTO frames sit before data/event frames in
+ * recv_list.
+ */
+bool quic_inq_has_crypto_data(struct sock *sk)
+{
+	struct quic_inqueue *inq = quic_inq(sk);
+	struct quic_frame *frame;
+
+	if (!list_empty(&inq->handshake_list))
+		return true;
+	if (list_empty(&inq->recv_list))
+		return false;
+
+	frame = list_first_entry(&inq->recv_list, struct quic_frame, list);
+
+	return frame->level != QUIC_CRYPTO_APP;
+}
+
 /* Configure inqueue from transport parameters. */
 void quic_inq_set_param(struct sock *sk, struct quic_transport_param *p)
 {

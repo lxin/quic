@@ -2569,6 +2569,21 @@ static int quic_sock_set_crypto_secret(struct sock *sk, void *kopt, u32 len)
 	if (err)
 		return err;
 
+	/* rfc9001#section-4.1.3:
+	 *
+	 * When TLS provides keys for a higher encryption level, if there is
+	 * data from a previous encryption level that TLS has not consumed,
+	 * this MUST be treated as a connection error of type
+	 * PROTOCOL_VIOLATION.
+	 */
+	errcode = QUIC_TRANSPORT_ERROR_INTERNAL;
+	if (s.level != QUIC_CRYPTO_EARLY && !s.send &&
+	    quic_inq_has_crypto_data(sk)) {
+		errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
+		err = -EPROTO;
+		goto err;
+	}
+
 	if (s.level != QUIC_CRYPTO_APP) {
 		if (s.send) { /* 0-RTT or Handshake send key is ready. */
 			/* Enable 0-RTT stream frames, but only flush if the
@@ -2596,7 +2611,6 @@ static int quic_sock_set_crypto_secret(struct sock *sk, void *kopt, u32 len)
 		return 0;
 	}
 
-	errcode = QUIC_TRANSPORT_ERROR_INTERNAL;
 	/* rfc9001#section-8.2: require the peer's transport parameters
 	 * extension; max_udp_payload_size is 0 until it is applied.
 	 */
