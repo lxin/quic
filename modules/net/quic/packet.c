@@ -1618,6 +1618,15 @@ static int quic_packet_handshake_header_process(struct sock *sk,
 	}
 	switch (type) {
 	case QUIC_PACKET_INITIAL:
+		/* rfc9000#section-14.1:
+		 *
+		 * A server MUST discard an Initial packet that is carried in
+		 * a UDP datagram with a payload that is smaller than the
+		 * smallest allowed maximum datagram size of 1200 bytes.
+		 */
+		if (is_serv && ntohs(udp_hdr(skb)->len) <
+			       sizeof(struct udphdr) + QUIC_MIN_UDP_PAYLOAD)
+			return -EINVAL;
 		err = quic_packet_get_token(&token, &p, &len); /* Read Token. */
 		if (err)
 			return err;
@@ -1724,7 +1733,6 @@ static int quic_packet_handshake_process(struct sock *sk, struct sk_buff *skb,
 	struct quic_frame frame = {};
 	struct quic_crypto *crypto;
 	struct quic_pnspace *space;
-	struct udphdr *uh;
 	s64 prev_max_pn;
 	int err = 0;
 
@@ -1926,26 +1934,8 @@ skip:
 		 * msg can bundle the ACK.
 		 */
 		space->need_sack = 1; /* ACK needed for this packet space. */
-		if (cb->level != QUIC_CRYPTO_INITIAL || !is_serv) {
+		if (cb->level != QUIC_CRYPTO_INITIAL || !is_serv)
 			ack_eliciting = true;
-			goto next;
-		}
-
-		/* rfc9000#section-14.1:
-		 *
-		 * A server MUST discard an Initial packet that is carried in a
-		 * UDP datagram with a payload that is smaller than the
-		 * smallest allowed maximum datagram size of 1200 bytes. A
-		 * server MAY also immediately close the connection by sending
-		 * a CONNECTION_CLOSE frame with an error code of
-		 * PROTOCOL_VIOLATION.
-		 */
-		uh = udp_hdr(skb);
-		if (ntohs(uh->len) < sizeof(*uh) + QUIC_MIN_UDP_PAYLOAD) {
-			cb->errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
-			err = -EINVAL;
-			break;
-		}
 next:
 		err = 0;
 		cb->sync = 0; /* Re-derive sync crypto per coalesced packet. */
