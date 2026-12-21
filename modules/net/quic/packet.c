@@ -2342,6 +2342,9 @@ static void quic_packet_key_update(struct sock *sk)
 		return;
 	if (likely(!quic_crypto_near_txlimit(crypto)))
 		return;
+	/* rfc9001#section-6.1: the current keys must have been ACKed. */
+	if (crypto->key_unacked)
+		return;
 	/* Cannot re-install key while async crypto is in progress. */
 	if (atomic_read(&crypto->async_pending[!phase]))
 		return;
@@ -2352,6 +2355,8 @@ static void quic_packet_key_update(struct sock *sk)
 	crypto->key_pending = 1;
 	crypto->key_derived = 0;
 	crypto->key_phase = phase;
+	crypto->key_send_pn = U64_MAX;
+	crypto->key_unacked = 1;
 
 	/* Notify application of the stack-initiated key phase change. */
 	quic_inq_event_recv(sk, QUIC_EVENT_KEY_UPDATE, &phase, sizeof(phase),

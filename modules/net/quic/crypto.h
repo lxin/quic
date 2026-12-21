@@ -52,6 +52,7 @@ struct quic_crypto {
 	u64 key_update_send_time;
 	u64 key_update_time; /* Duration to retain old keys after key update */
 	u64 rx_fails;        /* Failures decrypted */
+	u64 key_send_pn;     /* First PN sent with the current key phase */
 	u32 version;         /* QUIC version in use */
 
 	u8 ticket_ready:1; /* True if a session ticket is ready to read */
@@ -61,6 +62,7 @@ struct quic_crypto {
 	u8 recv_ready:1;   /* RX decryption context is initialized */
 	u8 discarded:1;    /* Keys were discarded; must not be reinstalled */
 	u8 key_phase:1;    /* Current key phase being used (0 or 1) */
+	u8 key_unacked:1;  /* No packet sent with the current keys ACKed yet */
 
 	u64 send_offset; /* Number of handshake bytes sent by user */
 	u64 recv_offset; /* Number of handshake bytes read by user */
