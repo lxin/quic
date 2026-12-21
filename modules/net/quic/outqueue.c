@@ -781,6 +781,26 @@ static bool quic_outq_peer_validated(struct sock *sk)
 	return quic_is_serv(sk) || quic_paths(sk)->validated;
 }
 
+/* Update the timeouts derived from the PTO after an RTT sample.
+ *
+ * rfc9000#section-10.1: the idle timeout is at least three times the
+ * current PTO, which includes max_ack_delay once confirmed.  inq->timeout
+ * is separate from the max_idle_timeout parameter, so raise it here.
+ */
+static void quic_outq_sync_timeouts(struct sock *sk, u32 pto, u8 level)
+{
+	struct quic_inqueue *inq = quic_inq(sk);
+
+	quic_pnspace(sk, level)->max_time_limit = pto * 2;
+	quic_crypto(sk, level)->key_update_time = pto * 2;
+
+	if (!inq->timeout)
+		return;
+	if (quic_is_confirmed(sk))
+		pto += quic_outq(sk)->max_ack_delay;
+	inq->timeout = max(inq->timeout, pto * 3);
+}
+
 /* rfc9002#section-a.7: OnAckReceived()
  *
  * Process ACK reception for transmitted packets: This function identifies
@@ -793,7 +813,6 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level,
 				u32 ack_delay, u64 *largest_time, gfp_t gfp)
 {
 	struct quic_pnspace *space = quic_pnspace(sk, level);
-	struct quic_crypto *crypto = quic_crypto(sk, level);
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_cong *cong = quic_cong(sk);
 	struct quic_packet_sent *sent, *prev;
@@ -859,10 +878,7 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level,
 		if (sent->number == ranges[0].largest) {
 			/* Update RTT if largest acknowledged is newly ACKed. */
 			quic_cong_rtt_update(cong, sent->sent_time, ack_delay);
-
-			/* These two values derived from cong.pto. */
-			space->max_time_limit = cong->pto * 2;
-			crypto->key_update_time = cong->pto * 2;
+			quic_outq_sync_timeouts(sk, cong->pto, level);
 		}
 		/* Call cong.on_packet_acked() and sync send window. */
 		quic_cong_on_packet_acked(cong, sent->sent_time, sent->len,
