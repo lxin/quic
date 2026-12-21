@@ -61,6 +61,7 @@ void quic_inq_data_rfree(int len, struct sock *sk);
 void quic_inq_flow_control(struct sock *sk, struct quic_stream *stream,
 			   u32 bytes, gfp_t gfp);
 void quic_inq_get_param(struct sock *sk, struct quic_transport_param *p);
+bool quic_inq_has_crypto_data(struct sock *sk);
 void quic_inq_set_param(struct sock *sk, struct quic_transport_param *p);
 void quic_inq_init(struct sock *sk);
 void quic_inq_free(struct sock *sk);
