@@ -2235,6 +2235,9 @@ static int quic_sock_key_update(struct sock *sk, void *kopt, u32 optlen)
 	/* A key update cannot complete with 1-RTT encryption disabled. */
 	if (!quic_packet(sk)->taglen)
 		return -EINVAL;
+	/* rfc9001#section-6.1: the current keys must have been ACKed. */
+	if (crypto->key_unacked)
+		return -EAGAIN;
 
 	/* Cannot re-install key while async crypto is in progress. */
 	if (unlikely(atomic_read(&crypto->async_pending[!crypto->key_phase])))
@@ -2247,6 +2250,8 @@ static int quic_sock_key_update(struct sock *sk, void *kopt, u32 optlen)
 	crypto->key_pending = 1;
 	crypto->key_derived = 0;
 	crypto->key_phase = !crypto->key_phase;
+	crypto->key_send_pn = U64_MAX;
+	crypto->key_unacked = 1;
 	return 0;
 }
 
