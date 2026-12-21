@@ -1588,6 +1588,13 @@ static int quic_packet_handshake_header_process(struct sock *sk,
 	}
 	/* Read Packet Type. */
 	type = quic_packet_version_get_type(version, type);
+	/* rfc9000#section-7.2: once a client has received a valid Initial
+	 * packet from the server, it MUST discard any subsequent packet it
+	 * receives on that connection with a different Source Connection ID.
+	 */
+	if (!is_serv && paths->serv_scid &&
+	    quic_conn_id_cmp(quic_conn_id_active(quic_dest(sk)), &packet->scid))
+		return -EINVAL;
 	if (version != packet->version) {
 		/* Adopt a compatible version only until Handshake keys confirm
 		 * it; otherwise a forged Initial could repoint keys and version
