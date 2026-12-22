@@ -188,11 +188,16 @@ void quic_timer_start(struct sock *sk, u8 type, u64 timeout)
 	if (type == QUIC_TIMER_PACE) {
 		hr = quic_timer(sk, type);
 
-		if (!hrtimer_is_queued(hr)) {
-			hrtimer_start(hr, ns_to_ktime(timeout),
-				      HRTIMER_MODE_ABS_PINNED_SOFT);
+		if (hrtimer_is_queued(hr)) {
+			/* Keep the earliest pacing deadline across paths. */
+			if (timeout >= ktime_to_ns(hrtimer_get_expires(hr)) ||
+			    hrtimer_try_to_cancel(hr) != 1)
+				return;
+		} else {
 			sock_hold(sk);
 		}
+		hrtimer_start(hr, ns_to_ktime(timeout),
+			      HRTIMER_MODE_ABS_PINNED_SOFT);
 		return;
 	}
 

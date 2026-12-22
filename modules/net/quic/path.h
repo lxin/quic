@@ -81,8 +81,12 @@ struct quic_path {
 	u32 pmtu;
 	unsigned long pmtu_stamp;
 	u32 retire_prior_to; /* Destination CID retirement floor */
+	u32 ampl_sndlen;
+	u32 ampl_rcvlen;
 	u8 ecn_probes; /* U8_MAX after ECN validation fails */
 	u8 ecn_enabled:1;
+	u8 blocked:1;
+	u8 validated:1;
 
 	/* Wrapped UDP socket for receiving QUIC */
 	struct quic_udp_sock *udp_sk;

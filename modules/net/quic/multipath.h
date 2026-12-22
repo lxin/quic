@@ -82,3 +82,11 @@ static inline void quic_mp_key_update_ack(struct sock *sk,
 	/* Start the wait once, on the first ACK of the new phase. */
 	mp->key_update_at = quic_ktime_get_us() + quic_mp_key_update_delay(sk);
 }
+
+static inline bool quic_mp_ampl_allowed(struct quic_path *path, u32 len)
+{
+	return path->validated ||
+	       (u64)path->ampl_sndlen + len <= (u64)path->ampl_rcvlen * 3;
+}
+
+bool quic_mp_ampl_blocked(struct quic_path_group *paths, u8 slot, u32 len);

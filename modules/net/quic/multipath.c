@@ -168,3 +168,13 @@ bool quic_mp_key_update_ready(struct sock *sk)
 	crypto->key_update_send_time = 0;
 	return true;
 }
+
+bool quic_mp_ampl_blocked(struct quic_path_group *paths, u8 slot, u32 len)
+{
+	struct quic_path *path = quic_slot(paths, slot);
+
+	if (quic_mp_ampl_allowed(path, len))
+		return false;
+	path->blocked = 1;
+	return true;
+}

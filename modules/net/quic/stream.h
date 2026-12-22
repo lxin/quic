@@ -45,6 +45,7 @@ struct quic_stream {
 		u8 state;    /* Send stream state, per rfc9000#section-3.1 */
 
 		u8 data_blocked; /* True if flow control blocks sending */
+		u64 deferred; /* TX round in which this stream was deferred */
 	} send;
 	struct {
 		/* Receiving-side stream level flow control */
@@ -98,7 +99,24 @@ struct quic_stream_table {
 	struct quic_stream_limits recv; /* Limits we advertise to peer */
 
 	s64 active_stream_id; /* Most recent stream ID we can send on */
+	u64 tx_round;
 };
+
+/* Only locally opened unidirectional streams can carry outgoing data. */
+static inline bool quic_stream_defer(struct quic_stream_table *streams,
+				     struct quic_stream *stream, u32 *deferred)
+{
+	u32 count = streams->send.streams_bidi + streams->recv.streams_bidi +
+		    streams->send.streams_uni;
+
+	if (*deferred + 1 >= count)
+		return false;
+	if (!*deferred)
+		streams->tx_round++;
+	stream->send.deferred = streams->tx_round;
+	(*deferred)++;
+	return true;
+}
 
 static inline u64 quic_stream_id_to_streams(s64 stream_id)
 {

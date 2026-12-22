@@ -15,7 +15,8 @@
 /* Return true a frame can not be transmitted based on congestion control and
  * Anti-Amplification.
  */
-static bool quic_outq_limit_check(struct sock *sk, struct quic_frame *frame)
+static bool quic_outq_limit_check(struct sock *sk, struct quic_frame *frame,
+				  u8 level)
 {
 	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_packet *packet = quic_packet(sk);
@@ -28,6 +29,10 @@ static bool quic_outq_limit_check(struct sock *sk, struct quic_frame *frame)
 	/* If in single-packet mode, allow only one packet to transmit. */
 	if (outq->single && outq->count)
 		return true;
+
+	if (quic_mp_prepare_path(sk, path_id))
+		return true;
+	quic_packet_config(sk, level, frame->path);
 
 	len = packet->len + frame->len + frame->padding;
 	/* Such packets are padded to 1200 bytes later. */
@@ -48,8 +53,11 @@ static bool quic_outq_limit_check(struct sock *sk, struct quic_frame *frame)
 	/* rfc9000#section-21.1.1.1: Anti-amplification limit for server before
 	 * path validation.
 	 */
-	if (quic_is_serv(sk) && !paths->validated) {
-		if (paths->ampl_sndlen + len > paths->ampl_rcvlen * 3) {
+	if (quic_is_serv(sk)) {
+		if (packet->path > 1)
+			return quic_mp_ampl_blocked(paths, packet->path, len);
+		if (!paths->validated &&
+		    paths->ampl_sndlen + len > paths->ampl_rcvlen * 3) {
 			paths->blocked = 1;
 			return true;
 		}
@@ -74,6 +82,36 @@ static int quic_outq_transmit_flush(struct sock *sk, gfp_t gfp)
 	return count;
 }
 
+/* Finish the previous packet before checking the next path's window
+ * and anti-amplification budget. Never coalesce across paths.
+ */
+static int quic_outq_flush_path(struct sock *sk, u8 slot, gfp_t gfp)
+{
+	struct quic_packet *packet = quic_packet(sk);
+	int err;
+
+	if (packet->path == slot || quic_packet_empty(packet))
+		return 0;
+	err = quic_packet_create_and_xmit(sk, gfp);
+	if (err)
+		return err;
+	if (packet->frames)
+		quic_outq(sk)->count++;
+	return 0;
+}
+
+/* Preserve ordering on a delayed path while other paths make progress. */
+static bool quic_outq_skip_path(struct sock *sk, u8 slot, u8 *blocked)
+{
+	struct quic_path_group *paths = quic_paths(sk);
+	struct quic_outqueue *outq = quic_outq(sk);
+
+	if (!paths->multipath_enabled || outq->single || outq->data_level)
+		return false;
+	*blocked |= BIT(quic_path_id(slot));
+	return *blocked != GENMASK(paths->max_path_id, 0);
+}
+
 /* Transmits control frames at a given encryption level (Initial, Handshake,
  * 1-RTT)).
  */
@@ -83,6 +121,7 @@ static void quic_outq_transmit_ctrl(struct sock *sk, u8 level, gfp_t gfp)
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_frame *frame, *next;
 	struct list_head *head;
+	u8 blocked = 0;
 
 	if (!quic_crypto(sk, level)->send_ready)
 		return;
@@ -95,9 +134,16 @@ static void quic_outq_transmit_ctrl(struct sock *sk, u8 level, gfp_t gfp)
 			break;
 		if (frame->level != level)
 			continue;
-		quic_packet_config(sk, frame->level, frame->path);
-		if (quic_outq_limit_check(sk, frame))
+		if ((outq->single && frame->path != outq->single_path) ||
+		    (blocked & BIT(quic_path_id(frame->path))))
+			continue;
+		if (quic_outq_flush_path(sk, frame->path, gfp))
 			break;
+		if (quic_outq_limit_check(sk, frame, level)) {
+			if (quic_outq_skip_path(sk, frame->path, &blocked))
+				continue;
+			break;
+		}
 		if (quic_packet_tail(sk, frame))
 			continue; /* Frame appended. */
 		/* Flush already appended frames before processing this one. */
@@ -118,6 +164,7 @@ static bool quic_outq_delay_check(struct sock *sk, u8 level, bool nodelay,
 	struct quic_packet *packet = quic_packet(sk);
 	struct quic_outqueue *outq = quic_outq(sk);
 	u8 path_id = quic_path_id(packet->path);
+	u32 inflight = outq->inflight;
 	u64 pacing_time;
 
 	if (level || outq->close_pending)
@@ -134,11 +181,15 @@ static bool quic_outq_delay_check(struct sock *sk, u8 level, bool nodelay,
 	/* If there’s already data queued in the packet, send immediately. */
 	if (!quic_packet_empty(packet))
 		return false;
+	/* Outstanding probes on other paths must not delay a small write. */
+	if (quic_paths(sk)->multipath_enabled)
+		inflight = quic_path_inflight(sk,
+					      quic_pnspace(sk, level, path_id));
 	/* If Nagle is disabled via config, no data is in flight or the frame
 	 * ends its stream (as for a TCP FIN, no more data can follow it), and
 	 * MSG_MORE isn't set, allow immediate send.
 	 */
-	if ((outq->stream_data_nodelay || !outq->inflight || fin) &&
+	if ((outq->stream_data_nodelay || !inflight || fin) &&
 	    !outq->force_delay)
 		return false;
 	/* If enough stream data is available to build a full-sized packet,
@@ -156,17 +207,24 @@ static void quic_outq_transmit_dgram(struct sock *sk, gfp_t gfp)
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_frame *frame, *next;
 	struct list_head *head;
+	u8 blocked = 0;
 
 	if (!quic_crypto(sk, outq->data_level)->send_ready)
 		return;
 
 	head = &outq->datagram_list;
 	list_for_each_entry_safe(frame, next, head, list) {
-		quic_packet_config(sk, outq->data_level, frame->path);
-		if (quic_outq_limit_check(sk, frame))
+		if ((outq->single && frame->path != outq->single_path) ||
+		    (blocked & BIT(quic_path_id(frame->path))))
+			continue;
+		if (quic_outq_flush_path(sk, frame->path, gfp))
 			break;
-		if (quic_outq_delay_check(sk, outq->data_level, true, false))
+		if (quic_outq_limit_check(sk, frame, outq->data_level) ||
+		    quic_outq_delay_check(sk, outq->data_level, true, false)) {
+			if (quic_outq_skip_path(sk, frame->path, &blocked))
+				continue;
 			break;
+		}
 		if (quic_packet_tail(sk, frame))
 			continue;
 		if (quic_packet_create_and_xmit(sk, gfp))
@@ -261,11 +319,14 @@ u64 quic_outq_wspace(struct sock *sk, struct quic_stream *stream)
 static void quic_outq_transmit_stream(struct sock *sk, gfp_t gfp)
 {
 	struct quic_pnspace *space = quic_pnspace(sk, QUIC_CRYPTO_APP, 0);
+	struct quic_stream_table *streams = quic_streams(sk);
+	bool multipath = quic_paths(sk)->multipath_enabled;
 	struct quic_packet *packet = quic_packet(sk);
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_frame *frame, *next;
 	struct list_head *head;
 	bool sent = false;
+	u32 count = 0;
 
 	/* Although frame->level is always App, stream data may need to be sent
 	 * at App or Early level depending on key availability. Use
@@ -276,12 +337,26 @@ static void quic_outq_transmit_stream(struct sock *sk, gfp_t gfp)
 
 	head = &outq->stream_list;
 	list_for_each_entry_safe(frame, next, head, list) {
-		quic_packet_config(sk, outq->data_level, frame->path);
-		if (quic_outq_limit_check(sk, frame))
+		if (count && frame->stream->send.deferred == streams->tx_round)
+			continue;
+		if (outq->single && frame->path != outq->single_path) {
+			if (!multipath)
+				continue;
+			goto skip;
+		}
+		if (quic_outq_flush_path(sk, frame->path, gfp))
 			break;
-		if (quic_outq_delay_check(sk, outq->data_level, frame->nodelay,
-					  frame->stream_fin))
+		if (quic_outq_limit_check(sk, frame, outq->data_level) ||
+		    quic_outq_delay_check(sk, outq->data_level, frame->nodelay,
+					  frame->stream_fin)) {
+			if (!multipath || outq->single || outq->data_level)
+				break;
+skip:
+			/* Preserve stream order during PTO too. */
+			if (quic_stream_defer(streams, frame->stream, &count))
+				continue;
 			break;
+		}
 		if (quic_packet_tail(sk, frame)) {
 			sent = true;
 			outq->stream_list_len -= frame->len;
@@ -315,14 +390,15 @@ static void quic_outq_transmit_old(struct sock *sk, u8 level, gfp_t gfp)
 	list_for_each_entry_safe(frame, next, head, list) {
 		if (!frame->level && level)
 			break;
-		if (frame->level != level)
+		if (frame->level != level || frame->path != outq->single_path)
 			continue;
 		if (!quic_frame_retransmittable(frame->type))
 			continue;
 		if (!quic_crypto(sk, frame->level)->send_ready)
 			break;
-		quic_packet_config(sk, frame->level, frame->path);
-		if (quic_outq_limit_check(sk, frame))
+		if (quic_outq_flush_path(sk, frame->path, gfp))
+			break;
+		if (quic_outq_limit_check(sk, frame, level))
 			break;
 		if (quic_packet_tail(sk, frame))
 			continue;
@@ -350,11 +426,13 @@ int quic_outq_transmit(struct sock *sk, gfp_t gfp)
 }
 
 /* Transmits at most one packet at the specified encryption level. */
-static int quic_outq_transmit_single(struct sock *sk, u8 level, gfp_t gfp)
+static int quic_outq_transmit_single(struct sock *sk, u8 level, u8 path_id,
+				     gfp_t gfp)
 {
 	struct quic_outqueue *outq = quic_outq(sk);
 
 	outq->single = 1; /* Mark single-packet transmission. */
+	outq->single_path = quic_slot_id(path_id);
 	quic_outq_transmit_ctrl(sk, level, gfp);
 
 	if (level == QUIC_CRYPTO_APP) {
@@ -1125,7 +1203,7 @@ static u64 quic_outq_get_pto_time(struct sock *sk, u8 *level, u8 *path_id)
 	/* Check Application packet space PTO expiration time. */
 	quic_for_each_path(paths, id, 0) {
 		s = quic_pnspace(sk, QUIC_CRYPTO_APP, id);
-		if (!s || !s->inflight)
+		if (!s || !s->inflight || quic_path(paths, id)->blocked)
 			continue;
 		duration = (u64)quic_cong(sk, id)->pto + outq->max_ack_delay;
 		t = s->last_sent_time + duration * BIT(s->pto_count);
@@ -1471,21 +1549,21 @@ void quic_outq_transmit_pto(struct sock *sk)
 		return quic_timer_stop(sk, QUIC_TIMER_LOSS);
 
 	/* Attempt to send one ACK-eliciting probe packets for PTO. */
-	sent = quic_outq_transmit_single(sk, level, gfp);
+	sent = quic_outq_transmit_single(sk, level, path_id, gfp);
 	/* rfc9002#section-6.2.4: also probe the Initial space.  The peer can
 	 * not process Handshake packets if the Initial data was lost, and the
 	 * congestion window may not allow to send it again otherwise.
 	 */
 	if (level == QUIC_CRYPTO_HANDSHAKE)
-		quic_outq_transmit_single(sk, QUIC_CRYPTO_INITIAL, gfp);
+		quic_outq_transmit_single(sk, QUIC_CRYPTO_INITIAL, 0, gfp);
 	if (sent)
 		goto out;
 
 	/* Blocked by the anti-amplification limit only now: a PING would stay
 	 * in the queue, and be sent later instead of the lost data.
 	 */
-	if (quic_paths(sk)->blocked)
-		return quic_timer_stop(sk, QUIC_TIMER_LOSS);
+	if (paths->blocked || quic_path(paths, path_id)->blocked)
+		return quic_outq_update_loss_timer(sk);
 
 	/* If still no packet can be sent, send a PING frame to elicit ACK. */
 	if (level) {
@@ -1583,10 +1661,12 @@ void quic_outq_update_path(struct sock *sk)
 	space->sack_path = 0;
 
 	list_for_each_entry(pos, &outq->control_list, list)
-		pos->path = 0;
+		if (pos->path <= 1)
+			pos->path = 0;
 
 	list_for_each_entry(pos, &outq->transmitted_list, list)
-		pos->path = 0;
+		if (pos->path <= 1)
+			pos->path = 0;
 }
 
 /* Find a queued control frame of the given type and path, or NULL. */

@@ -2576,7 +2576,10 @@ static void quic_packet_pack_frames(struct sock *sk, struct sk_buff *skb,
 	/* Track bytes sent before address validation to respect amplification
 	 * limits for server.
 	 */
-	if (quic_is_serv(sk) && !paths->validated)
+	if (quic_is_serv(sk) && packet->path > 1 &&
+	    !quic_slot(paths, packet->path)->validated)
+		quic_slot(paths, packet->path)->ampl_sndlen += packet->len;
+	else if (quic_is_serv(sk) && !paths->validated)
 		paths->ampl_sndlen += packet->len;
 
 	path = quic_slot(paths, packet->path);
