@@ -408,19 +408,46 @@ void quic_path_get_param(struct quic_path_group *paths,
 {
 	if (p->remote) {
 		p->disable_active_migration = paths->disable_saddr_alt;
+		p->initial_max_path_id = paths->remote_max_path_id;
+		p->initial_max_path_id_set = paths->remote_multipath_enabled;
 		return;
 	}
 	p->disable_active_migration = paths->disable_daddr_alt;
+	p->initial_max_path_id = paths->local_max_path_id;
+	p->initial_max_path_id_set = paths->local_multipath_enabled;
 }
 
-void quic_path_set_param(struct quic_path_group *paths,
-			 struct quic_transport_param *p)
+int quic_path_set_param(struct quic_path_group *paths,
+			struct quic_transport_param *p)
 {
+	bool enable = p->initial_max_path_id_set &&
+		      (p->remote ? paths->local_multipath_enabled :
+				   paths->remote_multipath_enabled);
+	struct quic_multipath *mp;
+
+	/* Commit neither half of the negotiation on allocation failure. */
+	if (enable && !rcu_access_pointer(paths->mp)) {
+		mp = kzalloc_obj(*mp, GFP_KERNEL);
+		if (!mp)
+			return -ENOMEM;
+		rcu_assign_pointer(paths->mp, mp);
+	}
+
 	if (p->remote) {
 		paths->disable_saddr_alt = !!p->disable_active_migration;
-		return;
+		paths->remote_max_path_id = p->initial_max_path_id;
+		paths->remote_initial_max_path_id = p->initial_max_path_id;
+		paths->remote_multipath_enabled = p->initial_max_path_id_set;
+	} else {
+		paths->disable_daddr_alt = !!p->disable_active_migration;
+		paths->local_max_path_id = min_t(u32, p->initial_max_path_id,
+						 QUIC_MAX_PATHS - 1);
+		paths->local_multipath_enabled = p->initial_max_path_id_set;
 	}
-	paths->disable_daddr_alt = !!p->disable_active_migration;
+	paths->multipath_enabled = enable;
+	paths->max_path_id = enable ? min(paths->local_max_path_id,
+					  paths->remote_max_path_id) : 0;
+	return 0;
 }
 
 /* State Machine defined in rfc8899#section-5.2 */

@@ -145,3 +145,5 @@ u32 quic_outq_window(struct sock *sk);
 void quic_outq_send_acks(struct sock *sk, u8 level, gfp_t gfp);
 
 void quic_outq_path_reroute(struct sock *sk, u8 slot);
+
+void quic_outq_mp_purge(struct sock *sk);

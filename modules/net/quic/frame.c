@@ -3270,8 +3270,8 @@ int quic_frame_build_transport_params_ext(struct sock *sk,
 					  struct quic_transport_param *params,
 					  u8 *data, u32 *len)
 {
+	struct quic_conn_id *active, *scid, *dcid, conn_id = {};
 	struct quic_conn_id_set *id_set = quic_source(sk);
-	struct quic_conn_id *active, *scid, conn_id = {};
 	struct quic_path_group *paths = quic_paths(sk);
 	u8 *p = data, token[QUIC_CONN_ID_TOKEN_LEN];
 	u32 tlen = QUIC_CONN_ID_TOKEN_LEN;
@@ -3413,6 +3413,11 @@ out:
 	if (params->max_datagram_frame_size)
 		p = quic_put_param(p, param_id,
 				   params->max_datagram_frame_size);
+	dcid = quic_conn_id_active(quic_dest(sk), 0);
+	if (!params->remote && params->initial_max_path_id_set &&
+	    active->len && dcid && dcid->len)
+		p = quic_put_param(p, QUIC_TRANSPORT_PARAM_INITIAL_MAX_PATH_ID,
+				   params->initial_max_path_id);
 	*len = p - data;
 	return 0;
 }
@@ -3514,6 +3519,7 @@ enum {
 					QUIC_TRANSPORT_PARAM_MAX + 1,
 	QUIC_TRANSPORT_PARAM_IDX_GREASE_QUIC_BIT,
 	QUIC_TRANSPORT_PARAM_IDX_DISABLE_1RTT_ENCRYPTION,
+	QUIC_TRANSPORT_PARAM_IDX_INITIAL_MAX_PATH_ID,
 	QUIC_TRANSPORT_PARAM_IDX_MAX,
 };
 
@@ -3524,6 +3530,8 @@ static u32 quic_frame_param_idx(u64 param)
 
 	if (param == QUIC_TRANSPORT_PARAM_MAX_DATAGRAM_FRAME_SIZE)
 		return QUIC_TRANSPORT_PARAM_IDX_MAX_DATAGRAM_FRAME_SIZE;
+	if (param == QUIC_TRANSPORT_PARAM_INITIAL_MAX_PATH_ID)
+		return QUIC_TRANSPORT_PARAM_IDX_INITIAL_MAX_PATH_ID;
 	if (param == QUIC_TRANSPORT_PARAM_GREASE_QUIC_BIT)
 		return QUIC_TRANSPORT_PARAM_IDX_GREASE_QUIC_BIT;
 	if (param == QUIC_TRANSPORT_PARAM_DISABLE_1RTT_ENCRYPTION)
@@ -3713,6 +3721,13 @@ int quic_frame_parse_transport_params_ext(struct sock *sk,
 			if (value && value > QUIC_PATH_MAX_PMTU)
 				value = QUIC_PATH_MAX_PMTU;
 			params->max_datagram_frame_size = value;
+			break;
+		case QUIC_TRANSPORT_PARAM_INITIAL_MAX_PATH_ID:
+			if (!quic_get_param(&value, &p, &len) ||
+			    value > U32_MAX)
+				return -EINVAL;
+			params->initial_max_path_id = value;
+			params->initial_max_path_id_set = 1;
 			break;
 		case QUIC_TRANSPORT_PARAM_STATELESS_RESET_TOKEN:
 			if (is_serv)

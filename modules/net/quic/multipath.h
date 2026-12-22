@@ -141,3 +141,5 @@ int quic_mp_select_path(struct sock *sk, struct quic_stream_info *info);
 int quic_mp_set_path(struct sock *sk, struct quic_path_info *info, u32 len);
 int quic_mp_get_path(struct sock *sk, u32 len, sockptr_t optval,
 		     sockptr_t optlen);
+
+int quic_mp_init_conn_ids(struct sock *sk, gfp_t gfp);

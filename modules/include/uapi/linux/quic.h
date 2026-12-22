@@ -115,6 +115,9 @@ struct quic_transport_param {
 	__u64	max_stream_data_bidi_local;
 	__u64	max_stream_data_bidi_remote;
 	__u64	max_stream_data_uni;
+	/* RFC 10069: advertise the largest supported QUIC path ID. */
+	__u32	initial_max_path_id;
+	__u8	initial_max_path_id_set;
 };
 
 struct quic_config {

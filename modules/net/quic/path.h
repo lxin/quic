@@ -167,6 +167,8 @@ struct quic_path_group {
 	u8 pending_abandon;
 
 	u8 multipath_enabled:1; /* RFC 10069 negotiated */
+	u8 local_multipath_enabled:1;
+	u8 remote_multipath_enabled:1;
 	u32 max_path_id;
 	u32 local_max_path_id;
 	u32 remote_max_path_id;
@@ -321,8 +323,8 @@ u32 quic_path_pl_send(struct quic_path_group *paths, s64 number);
 
 void quic_path_get_param(struct quic_path_group *paths,
 			 struct quic_transport_param *p);
-void quic_path_set_param(struct quic_path_group *paths,
-			 struct quic_transport_param *p);
+int quic_path_set_param(struct quic_path_group *paths,
+			struct quic_transport_param *p);
 bool quic_path_pl_confirm(struct quic_path_group *paths,
 			  s64 largest, s64 smallest);
 void quic_path_pl_reset(struct quic_path_group *paths);

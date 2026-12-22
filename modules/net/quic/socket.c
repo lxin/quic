@@ -391,17 +391,21 @@ static void quic_write_space(struct sock *sk)
 }
 
 /* Apply QUIC transport parameters to subcomponents of the socket. */
-static void quic_sock_apply_transport_param(struct sock *sk,
-					    struct quic_transport_param *p)
+static int quic_sock_apply_transport_param(struct sock *sk,
+					   struct quic_transport_param *p)
 {
 	struct quic_conn_id_set *id_set =
 		p->remote ? quic_source(sk) : quic_dest(sk);
+	int err;
 
+	err = quic_path_set_param(quic_paths(sk), p);
+	if (err)
+		return err;
 	quic_inq_set_param(sk, p);
 	quic_outq_set_param(sk, p);
 	quic_conn_id_set_param(id_set, p);
-	quic_path_set_param(quic_paths(sk), p);
 	quic_stream_set_param(quic_streams(sk), p, quic_is_serv(sk));
+	return 0;
 }
 
 /* Fetch QUIC transport parameters from subcomponents of the socket. */
@@ -544,7 +548,8 @@ static int quic_init_sock(struct sock *sk)
 	quic_path_init(quic_paths(sk));
 	quic_cong_init(quic_cong(sk, 0));
 
-	quic_sock_apply_transport_param(sk, p);
+	if (quic_sock_apply_transport_param(sk, p))
+		return -ENOMEM;
 
 	quic_outq_init(sk);
 	quic_inq_init(sk);
@@ -1841,7 +1846,9 @@ static int quic_accept_sock_init(struct sock *nsk, struct sock *sk)
 	quic_sock_fetch_config(sk, &config);
 	quic_sock_apply_config(nsk, &config);
 	quic_sock_fetch_transport_param(sk, &param);
-	quic_sock_apply_transport_param(nsk, &param);
+	err = quic_sock_apply_transport_param(nsk, &param);
+	if (err)
+		return err;
 
 	/* Inherit the listen socket's UDP binding, avoiding a rebind that
 	 * would re-check the privileged port and UID at accept().
@@ -2388,6 +2395,13 @@ static int quic_param_check_and_copy(struct quic_transport_param *p,
 		param->grease_quic_bit = p->grease_quic_bit;
 	if (p->stateless_reset)
 		param->stateless_reset = p->stateless_reset;
+	/* RFC 10069, 2.1 forbids remembering this parameter for 0-RTT. */
+	if (!p->remote && p->initial_max_path_id_set) {
+		if (p->initial_max_path_id >= QUIC_MAX_PATHS)
+			return -EINVAL;
+		param->initial_max_path_id = p->initial_max_path_id;
+		param->initial_max_path_id_set = 1;
+	}
 
 	return 0;
 }
@@ -2415,8 +2429,7 @@ static int quic_sock_set_transport_param(struct sock *sk, void *kopt, u32 len)
 	if (err)
 		return err;
 
-	quic_sock_apply_transport_param(sk, &param);
-	return 0;
+	return quic_sock_apply_transport_param(sk, &param);
 }
 
 /* Validate and copy configs. */
@@ -2575,8 +2588,19 @@ static int quic_sock_set_transport_params_ext(struct sock *sk, u8 *p, u32 len)
 		return err;
 	}
 
-	quic_sock_apply_transport_param(sk, &param);
+	if (param.initial_max_path_id_set &&
+	    (!quic_packet(sk)->dcid.len || !quic_packet(sk)->scid.len)) {
+		errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
+		quic_outq_transmit_close(sk, 0, errcode, GFP_KERNEL);
+		return -EINVAL;
+	}
+
+	err = quic_sock_apply_transport_param(sk, &param);
+	if (err)
+		return err;
 	quic_outq(sk)->transport_params_ext_set = 1;
+	if (!quic_paths(sk)->multipath_enabled)
+		quic_outq_mp_purge(sk);
 	return 0;
 }
 
@@ -2811,6 +2835,10 @@ done:
 		goto err;
 out:
 	quic_crypto_discard(quic_crypto(sk, QUIC_CRYPTO_EARLY));
+	/* Issue path CIDs only after the final transport parameters. */
+	err = quic_mp_init_conn_ids(sk, gfp);
+	if (err)
+		goto err;
 	/* Send NEW_CONNECTION_ID frames to reach maximum connection IDs. */
 	err = quic_outq_transmit_new_conn_id(sk, 0, 0, 0, cork, gfp);
 	if (err)

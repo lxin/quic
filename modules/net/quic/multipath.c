@@ -870,3 +870,21 @@ int quic_mp_get_path(struct sock *sk, u32 len, sockptr_t optval,
 		return -EFAULT;
 	return 0;
 }
+
+int quic_mp_init_conn_ids(struct sock *sk, gfp_t gfp)
+{
+	struct quic_path_group *paths = quic_paths(sk);
+	u8 path_id;
+	int err;
+
+	if (!paths->multipath_enabled)
+		return 0;
+
+	quic_for_each_path(paths, path_id, 1) {
+		err = quic_outq_transmit_new_conn_id(sk, 0, 0, path_id,
+						     true, gfp);
+		if (err)
+			return err;
+	}
+	return 0;
+}

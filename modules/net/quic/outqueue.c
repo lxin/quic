@@ -1995,3 +1995,39 @@ void quic_outq_path_reroute(struct sock *sk, u8 slot)
 		if (frame->path == slot)
 			frame->path = new_slot;
 }
+
+static void quic_outq_mp_purge_list(struct sock *sk, struct list_head *head)
+{
+	struct quic_outqueue *outq = quic_outq(sk);
+	struct quic_frame *frame, *next;
+	int len = 0, bytes = 0;
+
+	list_for_each_entry_safe(frame, next, head, list) {
+		if (!quic_frame_path(frame->type))
+			continue;
+		if (frame->number < 0)
+			outq->unsent_bytes -= frame->bytes;
+		len += quic_frame_size(frame);
+		bytes += frame->bytes;
+		list_del_init(&frame->list);
+		if (frame->type == QUIC_FRAME_PATH_NEW_CONNECTION_ID ||
+		    frame->type == QUIC_FRAME_PATH_RETIRE_CONNECTION_ID)
+			quic_frame_ack(sk, frame, GFP_ATOMIC);
+		else
+			quic_frame_put(frame);
+	}
+	outq->unacked_bytes -= bytes;
+	quic_outq_data_wfree(len, sk);
+}
+
+void quic_outq_mp_purge(struct sock *sk)
+{
+	struct quic_path_group *paths = quic_paths(sk);
+
+	quic_outq_mp_purge_list(sk, &quic_outq(sk)->control_list);
+	quic_outq_mp_purge_list(sk, &quic_outq(sk)->transmitted_list);
+	paths->pending_abandon = 0;
+	paths->pending_cids = 0;
+	paths->cid_retry = 0;
+	quic_timer_reset_path(sk);
+}
