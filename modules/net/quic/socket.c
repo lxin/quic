@@ -1035,18 +1035,21 @@ static int quic_wait_for_stream(struct sock *sk, struct quic_stream_info *sinfo,
  * isn't immediately available.
  */
 static struct quic_stream *quic_sock_send_stream(struct sock *sk,
-						 struct quic_stream_info *sinfo)
+						 struct quic_stream_info *sinfo,
+						 long *timeo)
 {
-	bool nonblock = sinfo->stream_flags & MSG_QUIC_STREAM_DONTWAIT;
 	struct quic_crypto *crypto = quic_crypto(sk, QUIC_CRYPTO_APP);
 	struct quic_stream_table *streams = quic_streams(sk);
-	long timeo = sock_sndtimeo(sk, nonblock);
 	bool auto_id = (sinfo->stream_id == -1);
 	bool is_serv = quic_is_serv(sk);
 	struct quic_stream *stream;
 	gfp_t gfp = GFP_KERNEL;
+	long nowait = 0;
 	int err;
 
+	/* This flag only applies to opening the stream. */
+	if (sinfo->stream_flags & MSG_QUIC_STREAM_DONTWAIT)
+		timeo = &nowait;
 retry:
 	if (auto_id) {
 		sinfo->stream_id = streams->send.next_bidi_stream_id;
@@ -1070,7 +1073,7 @@ retry:
 
 	if (!quic_sock_stream_available(sk, sinfo->stream_id,
 					sinfo->stream_flags, GFP_KERNEL)) {
-		err = quic_wait_for_stream(sk, sinfo, auto_id, &timeo);
+		err = quic_wait_for_stream(sk, sinfo, auto_id, timeo);
 		if (err)
 			return ERR_PTR(err);
 	}
@@ -1399,7 +1402,7 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 		len = 0;
 	}
 
-	stream = quic_sock_send_stream(sk, &sinfo);
+	stream = quic_sock_send_stream(sk, &sinfo, &timeo);
 	if (IS_ERR(stream)) {
 		err = PTR_ERR(stream);
 		goto err;
@@ -2854,6 +2857,7 @@ static int quic_sock_stream_open(struct sock *sk, u32 len, sockptr_t optval,
 {
 	struct quic_stream_info sinfo = {};
 	struct quic_stream *stream;
+	long timeo;
 
 	if (quic_is_closed(sk) || quic_is_listen(sk))
 		return -EPIPE;
@@ -2872,7 +2876,8 @@ static int quic_sock_stream_open(struct sock *sk, u32 len, sockptr_t optval,
 	sinfo.stream_flags |= MSG_QUIC_STREAM_NEW;
 
 	/* Create or retrieve stream. */
-	stream = quic_sock_send_stream(sk, &sinfo);
+	timeo = sock_sndtimeo(sk, false);
+	stream = quic_sock_send_stream(sk, &sinfo, &timeo);
 	if (IS_ERR(stream))
 		return PTR_ERR(stream);
 
