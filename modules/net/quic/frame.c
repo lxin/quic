@@ -2279,7 +2279,7 @@ static int quic_frame_path_response_process(struct sock *sk,
 {
 	struct quic_path_group *paths = quic_paths(sk);
 	u8 local, entropy[QUIC_PATH_ENTROPY_LEN];
-	union quic_addr *sa, *da;
+	union quic_addr *sa, *da, old, new;
 	u32 len = frame->len;
 
 	if (len < QUIC_PATH_ENTROPY_LEN)
@@ -2315,6 +2315,14 @@ static int quic_frame_path_response_process(struct sock *sk,
 		local = 0;
 		quic_inq_event_recv(sk, QUIC_EVENT_CONNECTION_MIGRATION,
 				    &local, sizeof(local), gfp);
+		/* rfc9000#section-9.3: a server SHOULD send a new address
+		 * validation token after verifying a new client address.  Tokens
+		 * do not cover the port.
+		 */
+		quic_get_bare_addr(&old, quic_path_daddr(paths, 1));
+		quic_get_bare_addr(&new, da);
+		if (quic_is_serv(sk) && !quic_cmp_sk_addr(sk, &old, &new))
+			quic_packet_token_renew_schedule(sk);
 	}
 
 	/* Update path ID for all control and transmitted frames, reset route,

@@ -2357,6 +2357,31 @@ static void quic_packet_key_update(struct sock *sk)
 			    GFP_KERNEL);
 }
 
+/* Send a NEW_TOKEN frame for a new client address. Runs in process context from
+ * the workqueue because token generation may sleep.
+ */
+static void quic_packet_token_renew(struct sock *sk)
+{
+	struct quic_outqueue *outq = quic_outq(sk);
+
+	if (!outq->token_renew || !quic_is_established(sk))
+		return;
+	/* Best effort: if this fails, a later run of the work, if any, tries
+	 * again.  Without it, the client's next connection only needs a Retry.
+	 */
+	if (!quic_outq_transmit_frame(sk, QUIC_FRAME_NEW_TOKEN, NULL, 0, false,
+				      GFP_KERNEL))
+		outq->token_renew = 0;
+}
+
+void quic_packet_token_renew_schedule(struct sock *sk)
+{
+	quic_outq(sk)->token_renew = 1;
+	sock_hold(sk);
+	if (!queue_work(quic_wq, quic_work(sk)))
+		sock_put(sk);
+}
+
 /* Work function to process packets in the deferred list. */
 static void quic_packet_deferred_work(struct work_struct *work)
 {
@@ -2371,6 +2396,7 @@ static void quic_packet_deferred_work(struct work_struct *work)
 		quic_packet_process(sk, skb, GFP_KERNEL);
 
 	quic_packet_key_update(sk);
+	quic_packet_token_renew(sk);
 	release_sock(sk);
 	sock_put(sk);
 }

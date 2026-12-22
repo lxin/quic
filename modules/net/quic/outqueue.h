@@ -74,6 +74,7 @@ struct quic_outqueue {
 	/* Disable Nagle-like coalescing for STREAM data */
 	u8 stream_data_nodelay:1;
 	u8 close_pending:1; /* CONNECTION_CLOSE frame pending transmission */
+	u8 token_renew:1;   /* Send a NEW_TOKEN frame for a new address */
 	u8 retire_count;    /* Unacked RETIRE_CONNECTION_ID frames */
 	u8 issue_count;     /* Unacked NEW_CONNECTION_ID frames */
 
