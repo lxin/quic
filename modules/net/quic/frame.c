@@ -648,7 +648,7 @@ quic_frame_path_challenge_create(struct sock *sk, void *data, u16 type,
 	struct quic_frame *frame;
 	u32 frame_len;
 
-	entropy = quic_paths(sk)->entropy;
+	entropy = data;
 	/* Generate new entropy each time. */
 	get_random_bytes(entropy, QUIC_PATH_ENTROPY_LEN);
 
@@ -1747,10 +1747,8 @@ static int quic_frame_path_challenge_process(struct sock *sk,
 					     struct quic_frame *frame, u16 type,
 					     gfp_t gfp)
 {
-	u8 entropy[QUIC_PATH_ENTROPY_LEN];
 	struct quic_frame *pos;
 	u32 len = frame->len;
-	int err;
 
 	if (len < QUIC_PATH_ENTROPY_LEN)
 		return -EBADMSG;
@@ -1759,21 +1757,23 @@ static int quic_frame_path_challenge_process(struct sock *sk,
 	 * The recipient of this frame MUST generate a PATH_RESPONSE frame
 	 * containing the same Data value.
 	 */
-	memcpy(entropy, frame->data, QUIC_PATH_ENTROPY_LEN);
 
 	/* Keep at most one unsent PATH_RESPONSE per path. */
 	pos = quic_outq_control_find(sk, QUIC_FRAME_PATH_RESPONSE, frame->path);
 	if (pos) {
-		memcpy(pos->data + 1, entropy, QUIC_PATH_ENTROPY_LEN);
-		goto out;
+		memcpy(pos->data + 1, frame->data, QUIC_PATH_ENTROPY_LEN);
+	} else {
+		pos = quic_frame_create(sk, QUIC_FRAME_PATH_RESPONSE,
+					frame->data, gfp);
+		if (IS_ERR(pos))
+			return PTR_ERR(pos);
+		pos->path = frame->path;
+		quic_outq_ctrl_tail(sk, pos, true, gfp);
 	}
 
-	err = quic_outq_transmit_frame(sk, QUIC_FRAME_PATH_RESPONSE, entropy,
-				       frame->path, true, gfp);
-	if (err)
-		return err;
+	if (frame->path > 1)
+		quic_mp_recv_challenge(sk, frame->path, gfp);
 
-out:
 	len -= QUIC_PATH_ENTROPY_LEN;
 	return (int)(frame->len - len);
 }
@@ -2362,10 +2362,13 @@ static int quic_frame_path_response_process(struct sock *sk,
 
 	/* Verify path challenge entropy. */
 	memcpy(entropy, frame->data, QUIC_PATH_ENTROPY_LEN);
-	if (crypto_memneq(paths->entropy, entropy, QUIC_PATH_ENTROPY_LEN))
+	if (frame->path > 1) {
+		quic_mp_recv_response(sk, frame->path, entropy);
 		goto out;
+	}
 
-	if (!quic_path_alt_state(paths, QUIC_PATH_ALT_PROBING))
+	if (!quic_path_alt_state(paths, QUIC_PATH_ALT_PROBING) ||
+	    !quic_path_validate(&paths->path[1], entropy))
 		goto out;
 
 	/* If this was a probe for connection migration, Promotes the alternate

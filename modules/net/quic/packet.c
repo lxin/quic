@@ -1776,7 +1776,6 @@ out:
 static void quic_packet_process_done(struct sock *sk, bool ack_immediate,
 				     bool ack_eliciting, gfp_t gfp)
 {
-	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_inqueue *inq = quic_inq(sk);
 
 	if (ack_immediate) {
@@ -1793,9 +1792,7 @@ out:
 	if (inq->sack_flag == QUIC_SACK_FLAG_NONE)
 		quic_timer_reset(sk, QUIC_TIMER_IDLE, inq->timeout);
 	/* Shared path timer: keepalive when not ALT probing. */
-	if (!quic_path_alt_state(paths, QUIC_PATH_ALT_PROBING))
-		quic_timer_reset(sk, QUIC_TIMER_PATH,
-				 paths->keepalive_interval);
+	quic_timer_reset_path(sk);
 }
 
 /* Process an incoming long-header QUIC packet during the handshake phase. This
@@ -2070,6 +2067,11 @@ static int quic_packet_path_alt_detect(struct sock *sk, struct sk_buff *skb,
 	struct quic_packet *packet = quic_packet(sk);
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
 	struct quic_pathinfo info = {};
+
+	if (cb->path > 1) {
+		quic_mp_update_addrs(sk, skb);
+		return 0;
+	}
 
 	cb->path = quic_path_detect_alt(paths, &packet->daddr, &packet->saddr,
 					sk, cb->number < space->max_pn_seen);

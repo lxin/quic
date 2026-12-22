@@ -294,7 +294,6 @@ void quic_path_swap(struct quic_path_group *paths)
 	struct quic_path path = paths->path[0];
 	bool swap;
 
-	paths->alt_probes = 0;
 	paths->alt_state = QUIC_PATH_ALT_SWAPPED;
 	quic_pmtu_sock_update(paths, 1, NULL);
 	paths->route_mtu = 0;
@@ -332,8 +331,10 @@ out:
  */
 void quic_path_unbind(struct sock *sk, struct quic_path_group *paths, u8 path)
 {
-	paths->alt_probes = 0;
-	paths->alt_state = QUIC_PATH_ALT_NONE;
+	quic_slot(paths, path)->probes = 0;
+	quic_slot(paths, path)->expires = 0;
+	if (path <= 1)
+		paths->alt_state = QUIC_PATH_ALT_NONE;
 
 	quic_pmtu_sock_update(paths, path, NULL);
 	quic_path_set_udp_sk(paths, path, NULL);

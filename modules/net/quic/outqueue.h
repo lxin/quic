@@ -104,6 +104,7 @@ int quic_outq_transmit_new_conn_id(struct sock *sk, u64 prior, u8 path,
 				   u8 path_id, bool cork, gfp_t gfp);
 int quic_outq_stream_append(struct sock *sk, struct quic_msginfo *info,
 			    bool pack);
+int quic_path_probe(struct sock *sk, u8 slot, bool cork, gfp_t gfp);
 int quic_outq_probe_path_alt(struct sock *sk, bool cork, gfp_t gfp);
 int quic_outq_transmit(struct sock *sk, gfp_t gfp);
 

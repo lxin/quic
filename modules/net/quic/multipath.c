@@ -178,3 +178,133 @@ bool quic_mp_ampl_blocked(struct quic_path_group *paths, u8 slot, u32 len)
 	path->blocked = 1;
 	return true;
 }
+
+u64 quic_mp_probe_timeout(struct sock *sk)
+{
+	struct quic_path_group *paths = quic_paths(sk);
+	u64 now, deadline, expires = 0;
+	u8 i;
+
+	if (quic_path_alt_state(paths, QUIC_PATH_ALT_PROBING))
+		expires = min_not_zero(expires, paths->path[1].expires);
+	quic_for_each_path(paths, i, 1) {
+		deadline = quic_path(paths, i)->expires;
+		if (deadline && (!expires || deadline < expires))
+			expires = deadline;
+	}
+	if (!expires)
+		return 0;
+	now = quic_ktime_get_us();
+	return expires > now ? expires - now : 1;
+}
+
+/* Both endpoints must verify reachability before sending on a new path. */
+static int quic_mp_probe_path(struct sock *sk, u8 slot, bool cork, gfp_t gfp)
+{
+	struct quic_path *path = quic_slot(quic_paths(sk), slot);
+	int err;
+
+	err = quic_path_probe(sk, slot, cork, gfp);
+	if (err && !quic_is_serv(sk))
+		return err;
+
+	path->used = 1;
+	path->probes = !err;
+	path->expires = quic_path_probe_deadline(sk);
+	quic_timer_reset_path(sk);
+	return 0;
+}
+
+void quic_mp_recv_challenge(struct sock *sk, u8 slot, gfp_t gfp)
+{
+	struct quic_path *path = quic_slot(quic_paths(sk), slot);
+
+	/* Failure to queue a reverse probe must not suppress PATH_RESPONSE. */
+	if (quic_is_serv(sk) && !path->used)
+		quic_mp_probe_path(sk, slot, true, gfp);
+}
+
+void quic_mp_recv_response(struct sock *sk, u8 slot, const u8 *entropy)
+{
+	struct quic_path_group *paths = quic_paths(sk);
+	struct quic_path *path = quic_slot(paths, slot);
+
+	if (path->used)
+		quic_path_validate(path, entropy);
+}
+
+void quic_mp_update_addrs(struct sock *sk, struct sk_buff *skb)
+{
+	struct quic_path_group *paths = quic_paths(sk);
+	struct quic_packet *packet = quic_packet(sk);
+	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
+	struct quic_path *path;
+
+	path = quic_slot(paths, cb->path);
+	if (!path->saddr.v4.sin_port)
+		quic_path_set_saddr(paths, cb->path, &packet->daddr);
+	if (!path->daddr.v4.sin_port)
+		quic_path_set_daddr(paths, cb->path, &packet->saddr);
+	if (quic_is_serv(sk) && !path->validated &&
+	    quic_cmp_sk_addr(sk, &path->daddr, &packet->saddr)) {
+		path->ampl_rcvlen += skb->len;
+		if (path->blocked) {
+			path->blocked = 0;
+			quic_outq_update_loss_timer(sk);
+		}
+	}
+}
+
+static bool quic_mp_usable(struct sock *sk, u8 path_id)
+{
+	struct quic_path *path = quic_path(quic_paths(sk), path_id);
+
+	if (!quic_mp_has_conn_ids(sk, path_id))
+		return false;
+	return !path_id || (path->used && path->validated);
+}
+
+u8 quic_mp_ack_path(struct sock *sk, u8 preferred_slot)
+{
+	u8 path_id = quic_path_id(preferred_slot);
+	u8 i;
+
+	if (!path_id || quic_mp_has_conn_ids(sk, path_id))
+		return preferred_slot;
+	quic_for_each_path(quic_paths(sk), i, 0) {
+		if (i == path_id)
+			continue;
+		if (quic_mp_usable(sk, i))
+			return quic_slot_id(i);
+	}
+	return preferred_slot;
+}
+
+bool quic_mp_retransmit_probe(struct sock *sk, gfp_t gfp)
+{
+	struct quic_path_group *paths = quic_paths(sk);
+	u64 now = quic_ktime_get_us();
+	struct quic_path *path;
+	bool pending = false;
+	u8 i;
+
+	quic_for_each_path(paths, i, 1) {
+		u8 slot = quic_slot_id(i);
+
+		path = quic_path(paths, i);
+		if (!path->expires || path->expires > now)
+			continue;
+
+		/* Retry allocation failures without consuming a probe. */
+		path->expires = quic_path_probe_deadline(sk);
+		pending = true;
+		if (quic_outq_control_find(sk, QUIC_FRAME_PATH_CHALLENGE,
+					   slot)) {
+			quic_outq_transmit(sk, gfp);
+			continue;
+		}
+		if (!quic_path_probe(sk, slot, false, gfp))
+			path->probes++;
+	}
+	return pending;
+}

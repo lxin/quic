@@ -8,6 +8,8 @@
  *    Xin Long <lucien.xin@gmail.com>
  */
 
+#include <crypto/utils.h>
+
 #define QUIC_PATH_MIN_PMTU	1200U
 #define QUIC_PATH_MAX_PMTU	65535U
 #define QUIC_PATH_MTU_EXPIRES	(10 * 60 * HZ)
@@ -80,13 +82,17 @@ struct quic_path {
 	u32 dst_cookie;
 	u32 pmtu;
 	unsigned long pmtu_stamp;
+	u64 expires; /* Validation or draining deadline in microseconds */
 	u32 retire_prior_to; /* Destination CID retirement floor */
 	u32 ampl_sndlen;
 	u32 ampl_rcvlen;
+	u8 entropy[QUIC_PATH_ENTROPY_LEN]; /* Entropy for PATH_CHALLENGE */
+	u8 probes; /* Number of PATH_CHALLENGE probes sent */
 	u8 ecn_probes; /* U8_MAX after ECN validation fails */
 	u8 ecn_enabled:1;
 	u8 blocked:1;
 	u8 validated:1;
+	u8 used:1;
 
 	/* Wrapped UDP socket for receiving QUIC */
 	struct quic_udp_sock *udp_sk;
@@ -111,7 +117,6 @@ struct quic_path_group {
 	struct quic_conn_id orig_dcid;  /* Destination CID from first Initial */
 
 	/* Path validation (rfc9000#section-8.2) */
-	u8 entropy[QUIC_PATH_ENTROPY_LEN]; /* Entropy for PATH_CHALLENGE */
 	struct quic_path path[2]; /* Active path (0) and alternate path (1) */
 	struct quic_multipath __rcu *mp;
 
@@ -147,7 +152,6 @@ struct quic_path_group {
 	u8 disable_saddr_alt:1; /* Remote disable_active_migration parameter */
 	u8 disable_daddr_alt:1; /* Local disable_active_migration parameter */
 	u8 pref_addr:1; /* Preferred address offered (rfc9000#section-18.2) */
-	u8 alt_probes;  /* Number of PATH_CHALLENGE probes sent */
 	u8 alt_state;   /* Connection migration state (see above) */
 
 	u8 multipath_enabled:1; /* RFC 10069 negotiated */
@@ -239,6 +243,19 @@ static inline struct sock *quic_path_usock(struct quic_path_group *paths,
 					   u8 path)
 {
 	return quic_slot(paths, path)->usk;
+}
+
+static inline bool quic_path_validate(struct quic_path *path, const u8 *entropy)
+{
+	if (!path->expires ||
+	    crypto_memneq(path->entropy, entropy, QUIC_PATH_ENTROPY_LEN))
+		return false;
+
+	path->expires = 0;
+	path->probes = 0;
+	path->validated = 1;
+	path->blocked = 0;
+	return true;
 }
 
 static inline bool quic_path_alt_state(struct quic_path_group *paths, u8 state)

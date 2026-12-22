@@ -38,7 +38,12 @@ static bool quic_outq_limit_check(struct sock *sk, struct quic_frame *frame,
 	/* Such packets are padded to 1200 bytes later. */
 	if ((frame->level == QUIC_CRYPTO_INITIAL &&
 	     quic_frame_ack_eliciting(frame->type)) ||
-	    quic_frame_path_validating(frame->type))
+	    (quic_frame_path_validating(frame->type) &&
+	     !(frame->type == QUIC_FRAME_PATH_RESPONSE && quic_is_serv(sk) &&
+	       packet->path > 1 &&
+	       (u64)quic_slot(paths, packet->path)->ampl_sndlen +
+	       QUIC_MIN_UDP_PAYLOAD >
+	       (u64)quic_slot(paths, packet->path)->ampl_rcvlen * 3)))
 		len = max_t(u32, len, QUIC_MIN_UDP_PAYLOAD);
 
 	/* Enforce congestion control for ack-eliciting frames except PING. */
@@ -1602,12 +1607,19 @@ void quic_outq_reset_ecn(struct sock *sk, u8 path_id, bool fail)
 	path->ecn_enabled = 0;
 }
 
+int quic_path_probe(struct sock *sk, u8 slot, bool cork, gfp_t gfp)
+{
+	struct quic_path *path = quic_slot(quic_paths(sk), slot);
+
+	return quic_outq_transmit_frame(sk, QUIC_FRAME_PATH_CHALLENGE,
+					path->entropy, slot, cork, gfp);
+}
+
 /* Initiate probing of an alternative QUIC path to support path migration. */
 int quic_outq_probe_path_alt(struct sock *sk, bool cork, gfp_t gfp)
 {
 	struct quic_conn_id_set *id_set = quic_dest(sk);
 	struct quic_path_group *paths = quic_paths(sk);
-	u64 timeout;
 	int err;
 
 	/* Try to select an alternate connection ID for the new path. */
@@ -1640,11 +1652,9 @@ int quic_outq_probe_path_alt(struct sock *sk, bool cork, gfp_t gfp)
 	 */
 	quic_outq_reset_ecn(sk, 0, false);
 	/* Send PATH_CHALLENGE frame on the new path and reset path timer. */
-	quic_outq_transmit_frame(sk, QUIC_FRAME_PATH_CHALLENGE, NULL, 1, cork,
-				 gfp);
-
-	timeout = max_t(u32, quic_cong(sk, 0)->pto * 2, QUIC_MIN_PATH_TIMEOUT);
-	quic_timer_reset(sk, QUIC_TIMER_PATH, timeout);
+	quic_path_probe(sk, 1, cork, gfp);
+	paths->path[1].expires = quic_path_probe_deadline(sk);
+	quic_timer_reset_path(sk);
 	return 0;
 }
 
@@ -1694,6 +1704,8 @@ int quic_outq_transmit_frame(struct sock *sk, u16 type, void *data, u8 path,
 	if (IS_ERR(frame))
 		return PTR_ERR(frame);
 
+	if (!quic_frame_path_validating(type))
+		path = quic_mp_ack_path(sk, path);
 	frame->path = path;
 	quic_outq_ctrl_tail(sk, frame, cork, gfp);
 	return 0;
@@ -1717,6 +1729,7 @@ int quic_outq_transmit_reset_stream(struct sock *sk, struct quic_stream *stream,
 	quic_outq_list_purge(sk, &outq->transmitted_list, stream);
 	quic_outq_list_purge(sk, &outq->control_list, stream);
 	quic_outq_list_purge(sk, &outq->stream_list, stream);
+	frame->path = quic_mp_ack_path(sk, 0);
 	quic_outq_ctrl_tail(sk, frame, cork, gfp);
 	return 0;
 }

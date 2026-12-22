@@ -1,6 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* MPQUIC: Multipath for QUIC (RFC 10069). */
 
+#define QUIC_MAX_PATH_PROBES		8
+
+/* PATH_ABANDON error codes (RFC 10069, Section 4.2.1). */
+#define QUIC_APPLICATION_ABANDON_PATH	0x3e
+#define QUIC_PATH_UNSTABLE_OR_POOR	0x3e76
+#define QUIC_NO_CID_AVAILABLE_FOR_PATH	0x3e77
+
 #define quic_for_each_path(__paths, __id, __start)	\
 	for (__id = __start; __id <= (__paths)->max_path_id; __id++)
 
@@ -90,3 +97,10 @@ static inline bool quic_mp_ampl_allowed(struct quic_path *path, u32 len)
 }
 
 bool quic_mp_ampl_blocked(struct quic_path_group *paths, u8 slot, u32 len);
+
+u8 quic_mp_ack_path(struct sock *sk, u8 preferred_slot);
+u64 quic_mp_probe_timeout(struct sock *sk);
+void quic_mp_update_addrs(struct sock *sk, struct sk_buff *skb);
+void quic_mp_recv_challenge(struct sock *sk, u8 slot, gfp_t gfp);
+void quic_mp_recv_response(struct sock *sk, u8 slot, const u8 *entropy);
+bool quic_mp_retransmit_probe(struct sock *sk, gfp_t gfp);
