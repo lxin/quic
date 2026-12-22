@@ -542,7 +542,7 @@ static int quic_init_sock(struct sock *sk)
 	quic_conn_id_set_init(quic_source(sk), true);
 	quic_conn_id_set_init(quic_dest(sk), false);
 	quic_path_init(quic_paths(sk));
-	quic_cong_init(quic_cong(sk));
+	quic_cong_init(quic_cong(sk, 0));
 
 	quic_sock_apply_transport_param(sk, p);
 
@@ -1705,7 +1705,7 @@ static void quic_sock_fetch_config(struct sock *sk, struct quic_config *config)
 {
 	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_outqueue *outq = quic_outq(sk);
-	struct quic_cong *cong = quic_cong(sk);
+	struct quic_cong *cong = quic_cong(sk, 0);
 
 	config->receive_session_ticket = outq->receive_session_ticket;
 	config->validate_peer_address = outq->validate_peer_address;
@@ -1726,7 +1726,7 @@ static void quic_sock_apply_config(struct sock *sk, struct quic_config *config)
 {
 	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_outqueue *outq = quic_outq(sk);
-	struct quic_cong *cong = quic_cong(sk);
+	struct quic_cong *cong = quic_cong(sk, 0);
 
 	outq->receive_session_ticket = config->receive_session_ticket;
 	outq->validate_peer_address = !!config->validate_peer_address;

@@ -168,9 +168,17 @@ static inline bool quic_is_serv(const struct sock *sk)
 	return !!sk->sk_max_ack_backlog;
 }
 
-static inline struct quic_cong *quic_cong(const struct sock *sk)
+static inline struct quic_cong *quic_cong(const struct sock *sk, u8 path_id)
 {
-	return &quic_sk(sk)->cong;
+	struct quic_sock *qs = quic_sk(sk);
+	struct quic_multipath *mp;
+
+	if (!path_id)
+		return &qs->cong;
+	mp = quic_multipath(&qs->paths);
+	if (!mp || !mp->cong[path_id - 1])
+		return &qs->cong;
+	return mp->cong[path_id - 1];
 }
 
 static inline struct quic_pnspace *quic_pnspace(const struct sock *sk, u8 level,

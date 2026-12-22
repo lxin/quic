@@ -8,7 +8,9 @@ static struct quic_pnspace *
 quic_mp_init_path(struct sock *sk, u8 path_id, gfp_t gfp)
 {
 	struct quic_multipath *mp = quic_multipath(quic_paths(sk));
+	struct quic_cong *base = quic_cong(sk, 0);
 	struct quic_pnspace *space;
+	struct quic_cong *cong;
 
 	space = quic_pnspace(sk, QUIC_CRYPTO_APP, path_id);
 	if (!path_id || space)
@@ -23,6 +25,20 @@ quic_mp_init_path(struct sock *sk, u8 path_id, gfp_t gfp)
 	}
 	space->path_id = path_id;
 	mp->space[path_id - 1] = space;
+
+	cong = kzalloc_obj(*cong, gfp);
+	if (!cong) {
+		quic_pnspace_free(space);
+		kfree(space);
+		mp->space[path_id - 1] = NULL;
+		return ERR_PTR(-ENOMEM);
+	}
+	quic_cong_init(cong);
+	quic_cong_set_algo(cong, base->algo);
+	quic_cong_set_srtt(cong, base->initial_srtt);
+	cong->max_ack_delay = base->max_ack_delay;
+	quic_cong_set_mss(cong, quic_packet(sk)->mss);
+	mp->cong[path_id - 1] = cong;
 	return space;
 }
 
@@ -85,6 +101,7 @@ void quic_mp_free(struct sock *sk)
 	if (!mp)
 		return;
 	for (i = 0; i < ARRAY_SIZE(mp->space); i++) {
+		kfree(mp->cong[i]);
 		space = mp->space[i];
 		if (!space)
 			continue;

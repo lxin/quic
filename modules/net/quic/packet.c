@@ -1222,7 +1222,7 @@ static int quic_packet_listen_process(struct sock *sk, struct sk_buff *skb,
 		crypto = quic_crypto(sk, QUIC_CRYPTO_INITIAL);
 		err = quic_crypto_verify_token(crypto, &saddr, sizeof(saddr),
 					       &odcid, token.data, token.len,
-					       quic_cong(sk)->initial_srtt);
+					       quic_cong(sk, 0)->initial_srtt);
 		if (err) {
 			if (!retry) {
 				err = quic_packet_retry_create_and_xmit(sk);
@@ -1809,7 +1809,7 @@ static int quic_packet_handshake_process(struct sock *sk, struct sk_buff *skb,
 	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_packet *packet = quic_packet(sk);
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
-	struct quic_cong *cong = quic_cong(sk);
+	struct quic_cong *cong = quic_cong(sk, 0);
 	bool is_serv = quic_is_serv(sk);
 	struct net *net = sock_net(sk);
 	struct quic_conn_id *conn_id;
@@ -2368,7 +2368,7 @@ static int quic_packet_app_process(struct sock *sk, struct sk_buff *skb,
 
 	/* Use packet arrival time as current (may be from backlog). */
 	space->time = cb->time;
-	quic_cong(sk)->time = cb->time;
+	quic_cong(sk, space->path_id)->time = cb->time;
 	err = quic_pnspace_check(space, cb->number);
 	if (err) {
 		/* rfc9000#section-12.3: discard a duplicate.  Do not ACK it, as
@@ -2609,8 +2609,8 @@ static void quic_packet_pack_frames(struct sock *sk, struct sk_buff *skb,
 	quic_outq_packet_sent_tail(sk, sent);
 
 	/* Call cong.on_packet_sent() where it does pacing time update. */
-	quic_cong_on_packet_sent(quic_cong(sk), sent->sent_time, sent->len,
-				 number);
+	quic_cong_on_packet_sent(quic_cong(sk, path_id), sent->sent_time,
+				 sent->len, number);
 	/* Refresh loss detection timer after sending data. */
 	quic_outq_update_loss_timer(sk);
 }
@@ -2934,9 +2934,9 @@ static struct sk_buff *quic_packet_app_create(struct sock *sk, gfp_t gfp)
 /* Update the MSS and inform congestion control. */
 void quic_packet_mss_update(struct sock *sk, u32 mss, u8 path_id)
 {
+	struct quic_cong *cong = quic_cong(sk, path_id);
 	struct quic_packet *packet = quic_packet(sk);
 	struct quic_outqueue *outq = quic_outq(sk);
-	struct quic_cong *cong = quic_cong(sk);
 
 	/* Limit MSS for regular QUIC packets to the max UDP payload size. */
 	if (outq->max_udp_payload_size && mss > outq->max_udp_payload_size)
@@ -2992,7 +2992,7 @@ int quic_packet_route(struct sock *sk)
 		return 0;
 	}
 	if (!packet->path && paths->route_mtu == pmtu) {
-		packet->mss = quic_cong(sk)->mss;
+		packet->mss = quic_cong(sk, 0)->mss;
 		return 0;
 	}
 	quic_packet_mss_update(sk, pmtu - packet->hlen,

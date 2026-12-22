@@ -112,7 +112,7 @@ void quic_timer_path_handler(struct sock *sk)
 		if (paths->alt_probes++ < QUIC_MAX_ALT_PROBES) {
 			quic_outq_transmit_frame(sk, QUIC_FRAME_PATH_CHALLENGE,
 						 NULL, 1, false, gfp);
-			timeout = max_t(u32, quic_cong(sk)->pto * 2,
+			timeout = max_t(u32, quic_cong(sk, 0)->pto * 2,
 					QUIC_MIN_PATH_TIMEOUT);
 			goto out;
 		}

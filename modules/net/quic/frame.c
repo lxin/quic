@@ -1256,9 +1256,9 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 	struct quic_ack_range ranges[QUIC_PN_MAP_MAX_GABS + 1];
 	struct quic_outqueue *outq = quic_outq(sk);
 	u8 *p = frame->data, level = frame->level;
-	struct quic_cong *cong = quic_cong(sk);
 	u64 ecn_count[QUIC_ECN_MAX], time = 0;
 	struct quic_pnspace *space;
+	struct quic_cong *cong;
 	u32 len = frame->len;
 	s64 max_pn_acked;
 	u8 path_id = 0;
@@ -1278,6 +1278,7 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 	    !quic_get_var(&p, &len, &first_range))
 		return -EBADMSG;
 
+	cong = quic_cong(sk, path_id);
 	space = quic_pnspace(sk, level, path_id);
 	if (space && (s64)largest >= space->next_pn) {
 		/* rfc9000#section-13.1:
@@ -1341,6 +1342,7 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 		return (int)(frame->len - len);
 
 	quic_packet(sk)->has_sack |= BIT(path_id);
+	cong->time = QUIC_SKB_CB(frame->skb)->time;
 	max_pn_acked = space->max_pn_acked_seen;
 	quic_pnspace_reset_ecn_acked(space);
 

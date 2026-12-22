@@ -112,12 +112,13 @@ static bool quic_outq_delay_check(struct sock *sk, u8 level, bool nodelay,
 {
 	struct quic_packet *packet = quic_packet(sk);
 	struct quic_outqueue *outq = quic_outq(sk);
+	u8 path_id = quic_path_id(packet->path);
 	u64 pacing_time;
 
 	if (level || outq->close_pending)
 		return false; /* No delay for early data/closing conn */
 
-	pacing_time = quic_cong(sk)->pacing_time;
+	pacing_time = quic_cong(sk, path_id)->pacing_time;
 	if (pacing_time > ktime_get_ns()) { /* Delay data TX in PACE timer. */
 		quic_timer_start(sk, QUIC_TIMER_PACE, pacing_time);
 		return true;
@@ -811,8 +812,8 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level, u8 path_id,
 				u32 ack_delay, u64 *largest_time, gfp_t gfp)
 {
 	struct quic_pnspace *space = quic_pnspace(sk, level, path_id);
+	struct quic_cong *cong = quic_cong(sk, path_id);
 	struct quic_outqueue *outq = quic_outq(sk);
-	struct quic_cong *cong = quic_cong(sk);
 	struct quic_packet_sent *sent, *prev;
 	struct list_head *head;
 	u32 acked = 0;
@@ -1068,7 +1069,7 @@ static u64 quic_outq_get_pto_time(struct sock *sk, u8 *level, u8 *path_id)
 	u8 id;
 
 	/* PTO duration scaled by (2 ^ pto_count). */
-	duration = (u64)quic_cong(sk)->pto * BIT(outq->pto_count);
+	duration = (u64)quic_cong(sk, 0)->pto * BIT(outq->pto_count);
 
 	*path_id = 0;
 
@@ -1118,7 +1119,7 @@ static u64 quic_outq_get_pto_time(struct sock *sk, u8 *level, u8 *path_id)
 		s = quic_pnspace(sk, QUIC_CRYPTO_APP, id);
 		if (!s || !s->inflight)
 			continue;
-		duration = (u64)quic_cong(sk)->pto + outq->max_ack_delay;
+		duration = (u64)quic_cong(sk, id)->pto + outq->max_ack_delay;
 		t = s->last_sent_time + duration * BIT(s->pto_count);
 		if (!time || time > t) {
 			time = t;
@@ -1286,8 +1287,8 @@ static void quic_outq_psent_retransmit_frames(struct sock *sk,
 bool quic_outq_retransmit_mark(struct sock *sk, u8 level, u8 path_id)
 {
 	struct quic_pnspace *space = quic_pnspace(sk, level, path_id);
+	struct quic_cong *cong = quic_cong(sk, path_id);
 	struct quic_outqueue *outq = quic_outq(sk);
-	struct quic_cong *cong = quic_cong(sk);
 	s64 probe = quic_paths(sk)->pl.number;
 	struct quic_packet_sent *sent, *next;
 	s64 max = space->max_pn_acked_seen;
@@ -1557,7 +1558,7 @@ int quic_outq_probe_path_alt(struct sock *sk, bool cork, gfp_t gfp)
 	quic_outq_transmit_frame(sk, QUIC_FRAME_PATH_CHALLENGE, NULL, 1, cork,
 				 gfp);
 
-	timeout = max_t(u32, quic_cong(sk)->pto * 2, QUIC_MIN_PATH_TIMEOUT);
+	timeout = max_t(u32, quic_cong(sk, 0)->pto * 2, QUIC_MIN_PATH_TIMEOUT);
 	quic_timer_reset(sk, QUIC_TIMER_PATH, timeout);
 	return 0;
 }
@@ -1692,7 +1693,7 @@ void quic_outq_set_param(struct sock *sk, struct quic_transport_param *p)
 {
 	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_outqueue *outq = quic_outq(sk);
-	struct quic_cong *cong = quic_cong(sk);
+	struct quic_cong *cong = quic_cong(sk, 0);
 	u8 i, slots;
 
 	if (!p->remote)
