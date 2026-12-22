@@ -1,0 +1,39 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* MPQUIC: Multipath for QUIC (RFC 10069). */
+
+struct quic_path_group;
+
+static inline void quic_mp_cid_sent(struct quic_conn_id_set *ids, u8 path_id,
+				    struct sk_buff *skb)
+{
+	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
+	u32 off = sizeof(struct quichdr);
+	struct quic_common_conn_id *cid;
+
+	if (!path_id || cb->level || !ids->path_active)
+		return;
+
+	/* Asynchronous encryption may complete after DCID retirement. */
+	cid = ids->path_active[path_id];
+	if (cid && !cid->used && cb->number_offset == off + cid->id.len &&
+	    !memcmp(skb->data + off, cid->id.data, cid->id.len))
+		cid->used = true;
+}
+
+/* The local limit caps the negotiated path ID before it is used as an
+ * array index. Check wire values before narrowing them to u32.
+ */
+static inline bool quic_mp_allowed(const struct quic_path_group *paths,
+				   u64 path_id)
+{
+	return paths->multipath_enabled && path_id <= paths->max_path_id;
+}
+
+static inline struct quic_path *quic_path(struct quic_path_group *paths,
+					  u8 path_id)
+{
+	return quic_slot(paths, quic_slot_id(path_id));
+}
+
+struct quic_pnspace *quic_mp_recv_path(struct sock *sk, struct quic_skb_cb *cb,
+				       gfp_t gfp);

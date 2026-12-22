@@ -46,8 +46,16 @@ struct quic_conn_id *quic_conn_id_lookup(struct net *net, u8 *scid, u32 len)
 	return conn_id;
 }
 
+static bool quic_conn_id_token_match(struct quic_dest_conn_id *dcid,
+				     const u8 *token)
+{
+	return !dcid->common.dead &&
+	       memchr_inv(dcid->token, 0, QUIC_CONN_ID_TOKEN_LEN) &&
+	       !crypto_memneq(dcid->token, token, QUIC_CONN_ID_TOKEN_LEN);
+}
+
 /* Check if a given stateless reset token exists in the used connection IDs
- * (up to and including the furthest used one). Skips all-zero tokens.
+ * on path 0 and any additional paths. Skips all-zero tokens.
  */
 bool quic_conn_id_token_exists(struct quic_conn_id_set *id_set, u8 *token)
 {
@@ -61,17 +69,21 @@ bool quic_conn_id_token_exists(struct quic_conn_id_set *id_set, u8 *token)
 
 	/* Fast path: check the furthest used CID first. */
 	dcid = (struct quic_dest_conn_id *)last_used;
-	if (memchr_inv(dcid->token, 0, QUIC_CONN_ID_TOKEN_LEN) &&
-	    !crypto_memneq(dcid->token, token, QUIC_CONN_ID_TOKEN_LEN))
+	if (quic_conn_id_token_match(dcid, token))
 		return true;
 
-	/* Check all CIDs up to (but not including) the last used. */
+	/* Switching the active CID does not retire the previous one. */
 	list_for_each_entry(common, &id_set->head, list) {
-		if (common == last_used)
-			break;
+		if (common == last_used) {
+			if (!id_set->path_active)
+				break;
+			continue;
+		}
+		if (common->path_id ? !common->used :
+		    common->number > last_used->number)
+			continue;
 		dcid = (struct quic_dest_conn_id *)common;
-		if (memchr_inv(dcid->token, 0, QUIC_CONN_ID_TOKEN_LEN) &&
-		    !crypto_memneq(dcid->token, token, QUIC_CONN_ID_TOKEN_LEN))
+		if (quic_conn_id_token_match(dcid, token))
 			return true;
 	}
 	return false;

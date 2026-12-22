@@ -216,7 +216,7 @@ quic_frame_new_token_create(struct sock *sk, void *data, u16 type, gfp_t gfp)
 	buf[0] = QUIC_TOKEN_FLAG_REGULAR;
 	/* Generate token into buf; includes client's address and conn ID. */
 	err = quic_crypto_generate_token(crypto, &daddr, sizeof(daddr),
-					 quic_conn_id_active(id_set),
+					 quic_conn_id_active(id_set, 0),
 					 buf, &tlen);
 	if (err)
 		return ERR_PTR(err);
@@ -506,7 +506,9 @@ quic_frame_retire_conn_id_create(struct sock *sk, void *data, u16 type,
 	/* Notify the QUIC stack that a CID has been retired. */
 	info.dest = 1;
 	info.prior_to = quic_conn_id_first_number(id_set, path_id);
-	active = quic_conn_id_active(id_set);
+	active = quic_conn_id_active(id_set, path_id);
+	if (!active)
+		return frame;
 	info.active = quic_conn_id_number(active);
 	quic_inq_event_recv(sk, QUIC_EVENT_CONNECTION_ID, &info, sizeof(info),
 			    gfp);
@@ -1393,7 +1395,7 @@ static int quic_frame_new_conn_id_process(struct sock *sk,
 	u8 path_id = 0;
 	int err;
 
-	if (!quic_conn_id_active(id_set)->len) {
+	if (!quic_conn_id_active(id_set, path_id)->len) {
 		/* rfc9000#section-19.15:
 		 *
 		 * An endpoint that is sending packets with a zero-length
@@ -1500,7 +1502,7 @@ static int quic_frame_retire_conn_id_process(struct sock *sk,
 	u8 path_id = 0;
 	int err;
 
-	if (!quic_conn_id_active(id_set)->len) {
+	if (!quic_conn_id_active(id_set, path_id)->len) {
 		/* rfc9000#section-19.16:
 		 *
 		 * An endpoint that provides a zero-length connection ID MUST
@@ -1551,7 +1553,7 @@ static int quic_frame_retire_conn_id_process(struct sock *sk,
 		quic_conn_id_retire(id_set, path_id, seqno);
 		first = quic_conn_id_first_number(id_set, path_id);
 		info.prior_to = first;
-		conn_id = quic_conn_id_active(id_set);
+		conn_id = quic_conn_id_active(id_set, path_id);
 		info.active = quic_conn_id_number(conn_id);
 		quic_inq_event_recv(sk, QUIC_EVENT_CONNECTION_ID, &info,
 				    sizeof(info), gfp);
@@ -3145,7 +3147,7 @@ int quic_frame_build_transport_params_ext(struct sock *sk,
 	u16 param_id;
 	int err;
 
-	active = quic_conn_id_active(id_set);
+	active = quic_conn_id_active(id_set, 0);
 	if (!is_serv)
 		goto out;
 
@@ -3420,7 +3422,7 @@ int quic_frame_parse_transport_params_ext(struct sock *sk,
 	params->active_connection_id_limit = QUIC_CONN_ID_LEAST;
 	params->disable_compatible_version = 1;
 
-	active = quic_conn_id_active(id_set);
+	active = quic_conn_id_active(id_set, 0);
 	while (len > 0) {
 		if (!quic_get_var(&p, &len, &type))
 			return -EINVAL;

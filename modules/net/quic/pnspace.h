@@ -67,6 +67,7 @@ struct quic_pnspace {
 	u8  need_sack;         /* Flag indicating a SACK frame should be sent */
 	u8  sack_path;         /* Path used for sending the SACK frame */
 	u8  sack_pending;      /* Delayed ACK pending */
+	u8  path_id;           /* RFC 10069 path for this 1-RTT PN space */
 
 	s64 last_max_pn_seen; /* Largest PN seen before pn_map advance */
 	u64 last_max_pn_time; /* Timestamp last_max_pn_seen was received */
@@ -204,4 +205,4 @@ int quic_pnspace_check(struct quic_pnspace *space, s64 pn);
 int quic_pnspace_mark(struct quic_pnspace *space, s64 pn, gfp_t gfp);
 
 void quic_pnspace_free(struct quic_pnspace *space);
-int quic_pnspace_init(struct quic_pnspace *space);
+int quic_pnspace_init(struct quic_pnspace *space, gfp_t gfp);

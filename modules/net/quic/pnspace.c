@@ -15,9 +15,9 @@
 #include "common.h"
 #include "pnspace.h"
 
-int quic_pnspace_init(struct quic_pnspace *space)
+int quic_pnspace_init(struct quic_pnspace *space, gfp_t gfp)
 {
-	space->pn_map = bitmap_zalloc(QUIC_PN_MAP_INITIAL, GFP_KERNEL_ACCOUNT);
+	space->pn_map = bitmap_zalloc(QUIC_PN_MAP_INITIAL, gfp | __GFP_ACCOUNT);
 	if (!space->pn_map)
 		return -ENOMEM;
 	space->pn_map_len = QUIC_PN_MAP_INITIAL;

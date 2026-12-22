@@ -12,6 +12,8 @@
 #define QUIC_PATH_MAX_PMTU	65535U
 
 #define QUIC_PATH_ENTROPY_LEN	8
+/* Path 0 needs an extra slot (slot 1) for connection migration. */
+#define QUIC_PATH_SLOTS		(QUIC_MAX_PATHS + 1)
 
 #define QUIC_PMTUD_RAISE_TIMER_FACTOR	30
 
@@ -64,6 +66,10 @@ struct quic_path {
 	struct sock *usk;
 };
 
+struct quic_multipath {
+	struct quic_path path[QUIC_PATH_SLOTS - 2];
+};
+
 struct quic_path_group {
 	/* Connection ID validation during handshake (rfc9000#section-7.3) */
 	struct quic_conn_id retry_dcid; /* Source CID from Retry packet */
@@ -72,6 +78,7 @@ struct quic_path_group {
 	/* Path validation (rfc9000#section-8.2) */
 	u8 entropy[QUIC_PATH_ENTROPY_LEN]; /* Entropy for PATH_CHALLENGE */
 	struct quic_path path[2]; /* Active path (0) and alternate path (1) */
+	struct quic_multipath __rcu *mp;
 	struct flowi fl;          /* Flow info from routing decisions */
 
 	/* Anti-amplification limit (rfc9000#section-8) */
@@ -110,12 +117,30 @@ struct quic_path_group {
 	u8 alt_state;   /* Connection migration state (see above) */
 
 	u8 multipath_enabled:1; /* RFC 10069 negotiated */
+	u32 max_path_id;
 };
+
+/* Published once and freed by the RCU-delayed socket destructor.
+ * Readers hold a socket reference or the RCU read lock.
+ */
+static inline struct quic_multipath *
+quic_multipath(struct quic_path_group *paths)
+{
+	return rcu_dereference_raw(paths->mp);
+}
+
+static inline struct quic_path *quic_slot(struct quic_path_group *paths,
+					  u8 slot)
+{
+	if (slot < 2)
+		return &paths->path[slot];
+	return &quic_multipath(paths)->path[slot - 2];
+}
 
 static inline union quic_addr *quic_path_saddr(struct quic_path_group *paths,
 					       u8 path)
 {
-	return &paths->path[path].saddr;
+	return &quic_slot(paths, path)->saddr;
 }
 
 static inline void quic_path_set_saddr(struct quic_path_group *paths, u8 path,
@@ -127,7 +152,7 @@ static inline void quic_path_set_saddr(struct quic_path_group *paths, u8 path,
 static inline union quic_addr *quic_path_daddr(struct quic_path_group *paths,
 					       u8 path)
 {
-	return &paths->path[path].daddr;
+	return &quic_slot(paths, path)->daddr;
 }
 
 static inline void quic_path_set_daddr(struct quic_path_group *paths, u8 path,
@@ -139,13 +164,13 @@ static inline void quic_path_set_daddr(struct quic_path_group *paths, u8 path,
 static inline union quic_addr *quic_path_uaddr(struct quic_path_group *paths,
 					       u8 path)
 {
-	return &paths->path[path].uaddr;
+	return &quic_slot(paths, path)->uaddr;
 }
 
 static inline struct sock *quic_path_usock(struct quic_path_group *paths,
 					   u8 path)
 {
-	return paths->path[path].usk;
+	return quic_slot(paths, path)->usk;
 }
 
 static inline bool quic_path_alt_state(struct quic_path_group *paths, u8 state)

@@ -133,6 +133,7 @@ struct quic_frame {
 	u16 len;     /* Total frame length including appended fragments */
 	u16 type;    /* Frame type identifier */
 	u8  level;   /* Encryption level (may be EARLY) or PN space */
+	u8  path;    /* Path slot used to send this frame */
 
 	u8  ack_eliciting:1; /* Frame requires acknowledgment */
 	u8  transmitted:1;   /* Frame is in the transmitted queue */
@@ -140,7 +141,6 @@ struct quic_frame {
 	u8  nodelay:1;       /* Frame bypasses Nagle's algorithm for sending */
 	u8  dgram:1;         /* Frame represents a datagram message */
 	u8  event:1;         /* Frame represents an event (RX only) */
-	u8  path:1;          /* Path index used to send this frame */
 	u8  last:1;          /* No frame can be appended after this one */
 };
 

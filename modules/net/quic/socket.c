@@ -519,6 +519,7 @@ static void quic_sock_destruct(struct sock *sk)
 	/* Deferred ALPN free for RCU readers in quic_listen_sock_lookup(). */
 	quic_data_free(quic_alpn(sk));
 
+	kfree(rcu_access_pointer(quic_paths(sk)->mp));
 	quic_sk_destruct(sk);
 }
 
@@ -558,7 +559,7 @@ static int quic_init_sock(struct sock *sk)
 		space = kzalloc(sizeof(*space), GFP_KERNEL);
 		if (!space)
 			return -ENOMEM;
-		if (quic_pnspace_init(space)) {
+		if (quic_pnspace_init(space, GFP_KERNEL)) {
 			kfree(space);
 			return -ENOMEM;
 		}
@@ -686,7 +687,7 @@ static int quic_connect(struct sock *sk, struct sockaddr *addr, int addr_len)
 	err = quic_conn_id_add(source, &conn_id, 0, sk, 0, gfp);
 	if (err)
 		goto free;
-	active = quic_conn_id_active(dest);
+	active = quic_conn_id_active(dest, 0);
 
 	/* Set destination address and resolve route (may also auto-set source
 	 * address).
@@ -2102,7 +2103,9 @@ static int quic_sock_set_connection_id(struct sock *sk, void *kopt, u32 len)
 			return -EINVAL;
 	}
 
-	active = quic_conn_id_active(id_set);
+	active = quic_conn_id_active(id_set, info.path_id);
+	if (!active)
+		return -EINVAL;
 	if (info.active) { /* Change active connection ID. */
 		/* Ensure the new active ID is not below the current one.
 		 * Allowing equal permits idempotent retry after a
@@ -2165,6 +2168,7 @@ static int quic_sock_connection_migrate(struct sock *sk, struct sockaddr *addr,
 					u32 addr_len)
 {
 	struct quic_path_group *paths = quic_paths(sk);
+	struct quic_conn_id *active;
 	union quic_addr a;
 	int err;
 
@@ -2209,7 +2213,8 @@ static int quic_sock_connection_migrate(struct sock *sk, struct sockaddr *addr,
 	/* rfc9000#section-9.5: an endpoint SHOULD NOT initiate migration with a
 	 * peer that has requested a zero-length connection ID.
 	 */
-	if (!quic_conn_id_active(quic_dest(sk))->len)
+	active = quic_conn_id_active(quic_dest(sk), 0);
+	if (!active || !active->len)
 		return -EINVAL;
 	/* Migration requires matching address family. */
 	if (a.sa.sa_family != quic_path_saddr(paths, 0)->sa.sa_family)
@@ -2957,7 +2962,9 @@ static int quic_sock_get_connection_id(struct sock *sk, u32 len,
 		info.path_id = 0;
 
 	id_set = info.dest ? quic_dest(sk) : quic_source(sk);
-	active = quic_conn_id_active(id_set);
+	active = quic_conn_id_active(id_set, info.path_id);
+	if (!active)
+		return -EINVAL;
 	info.active = quic_conn_id_number(active);
 	/* Use prior_to to indicate the smallest issued connection ID number.
 	 * Combined with the active_connection_id_limit (from the peer’s

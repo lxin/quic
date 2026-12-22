@@ -70,12 +70,12 @@ struct quic_skb_cb {
 	u16 errcode;     /* Error code on packet processing failure */
 	u16 errframe;    /* Frame type causing packet processing failure */
 
+	u8 path;         /* QUIC path slot, or migration alternate slot */
 	u8 key_update:1; /* Key update triggered by this packet */
 	u8 key_phase:1;  /* Key phase used (0 or 1) */
 	u8 backlog:1;    /* Queued for process-context (sleepable) handling */
 	u8 counted:1;    /* Counted in the anti-amplification credit */
 	u8 resume:1;     /* Crypto already processed (encrypted or decrypted) */
-	u8 path:1;       /* Packet arrived from a new or migrating path */
 	u8 sync:1;       /* Force synchronous crypto (process context only) */
 	u8 ecn:2;        /* ECN marking used on TX */
 };
