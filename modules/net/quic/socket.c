@@ -1554,7 +1554,7 @@ static int quic_recvmsg(struct sock *sk, struct msghdr *msg, size_t msg_len,
 			int flags, int *addr_len)
 #endif
 {
-	u32 copy, copied = 0, freed = 0, len = 0, bytes = 0;
+	size_t copy, copied = 0, freed = 0, len = 0, bytes = 0;
 	struct quic_inqueue *inq = quic_inq(sk);
 	struct quic_handshake_info hinfo = {};
 	struct quic_stream_info sinfo = {};
@@ -1578,7 +1578,7 @@ static int quic_recvmsg(struct sock *sk, struct msghdr *msg, size_t msg_len,
 		 * remaining data in the frame and the remaining user buffer
 		 * space.
 		 */
-		copy = min_t(u32, frame->bytes - frame->read_offset,
+		copy = min_t(size_t, frame->bytes - frame->read_offset,
 			     msg_len - copied);
 		if (copy) { /* Copy data from frame to user message iterator. */
 			copy = copy_to_iter(frame->data + frame->read_offset,
