@@ -47,7 +47,8 @@ struct quic_conn_id *quic_conn_id_lookup(struct net *net, u8 *scid, u32 len)
 }
 
 /* Check if a given stateless reset token exists in the used connection IDs
- * (up to and including the furthest used one). Skips all-zero tokens.
+ * (up to and including the furthest used one). Skips retired connection IDs
+ * and all-zero tokens.
  */
 bool quic_conn_id_token_exists(struct quic_conn_id_set *id_set, u8 *token)
 {
@@ -69,6 +70,8 @@ bool quic_conn_id_token_exists(struct quic_conn_id_set *id_set, u8 *token)
 	list_for_each_entry(common, &id_set->head, list) {
 		if (common == last_used)
 			break;
+		if (common->dead) /* rfc9000#section-10.3.1: skip retired. */
+			continue;
 		dcid = (struct quic_dest_conn_id *)common;
 		if (memchr_inv(dcid->token, 0, QUIC_CONN_ID_TOKEN_LEN) &&
 		    !crypto_memneq(dcid->token, token, QUIC_CONN_ID_TOKEN_LEN))
