@@ -1551,6 +1551,10 @@ static int quic_frame_retire_conn_id_process(struct sock *sk,
 				    sizeof(info), gfp);
 	}
 
+	/* Skip the issuance limit check when no replacement is needed. */
+	if (id_set->use_count >= id_set->max_count)
+		return (int)(frame->len - len);
+
 	/* Bound unacked NEW_CONNECTION_ID frames a flooding peer can force. */
 	if (quic_outq(sk)->issue_count >= id_set->max_count * 2) {
 		frame->errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
