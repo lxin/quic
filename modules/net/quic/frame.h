@@ -45,7 +45,11 @@ enum {
 	QUIC_FRAME_DATAGRAM_LEN = 0x31,
 	QUIC_FRAME_PATH_ACK = 0x3e,
 	QUIC_FRAME_PATH_ACK_ECN = 0x3f,
-	QUIC_FRAME_MAX = QUIC_FRAME_DATAGRAM_LEN,
+	QUIC_FRAME_PATH_ABANDON = 0x3e75,
+	QUIC_FRAME_PATH_NEW_CONNECTION_ID = 0x3e78,
+	QUIC_FRAME_PATH_RETIRE_CONNECTION_ID = 0x3e79,
+	QUIC_FRAME_PATH_CIDS_BLOCKED = 0x3e7c,
+	QUIC_FRAME_MAX = QUIC_FRAME_PATH_CIDS_BLOCKED,
 };
 
 enum {
@@ -146,6 +150,22 @@ struct quic_frame {
 	u8  last:1;          /* No frame can be appended after this one */
 };
 
+/* Locally encoded PATH_ACK and path CID frames name the path after the type. */
+static inline int quic_frame_path_id(const struct quic_frame *frame)
+{
+	u32 len = frame->dlen;
+	u8 *p = frame->data;
+	u64 type, id;
+
+	if (frame->type == QUIC_FRAME_NEW_CONNECTION_ID ||
+	    frame->type == QUIC_FRAME_RETIRE_CONNECTION_ID)
+		return 0;
+	if (!quic_get_var(&p, &len, &type) || !quic_get_var(&p, &len, &id) ||
+	    id >= QUIC_MAX_PATHS)
+		return -EINVAL;
+	return (int)id;
+}
+
 static inline bool quic_frame_dgram(u16 type)
 {
 	return type == QUIC_FRAME_DATAGRAM || type == QUIC_FRAME_DATAGRAM_LEN;
@@ -192,6 +212,13 @@ static inline bool quic_frame_recv_ctrl(u16 type)
 {
 	return type == QUIC_FRAME_STOP_SENDING ||
 	       type == QUIC_FRAME_MAX_STREAM_DATA;
+}
+
+static inline bool quic_frame_path(u16 type)
+{
+	return quic_frame_path_ack(type) ||
+	       (type >= QUIC_FRAME_PATH_ABANDON &&
+		type <= QUIC_FRAME_PATH_CIDS_BLOCKED);
 }
 
 /* Return total memory used for socket accounting by a QUIC frame, including

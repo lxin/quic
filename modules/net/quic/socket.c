@@ -2082,6 +2082,8 @@ static int quic_sock_set_connection_id(struct sock *sk, void *kopt, u32 len)
 
 	if (!quic_paths(sk)->multipath_enabled)
 		info.path_id = 0;
+	if (!quic_mp_cid_allowed(sk, info.path_id))
+		return -EINVAL;
 
 	if (info.dest) {
 		id_set = quic_dest(sk);
@@ -2090,7 +2092,7 @@ static int quic_sock_set_connection_id(struct sock *sk, void *kopt, u32 len)
 		 * active, no modifications should be made to the destination
 		 * connection ID set until then.
 		 */
-		if (id_set->alt)
+		if (!info.path_id && id_set->alt)
 			return -EAGAIN;
 	}
 
@@ -2967,6 +2969,8 @@ static int quic_sock_get_connection_id(struct sock *sk, u32 len,
 
 	if (!quic_paths(sk)->multipath_enabled)
 		info.path_id = 0;
+	if (!quic_mp_cid_allowed(sk, info.path_id))
+		return -EINVAL;
 
 	id_set = info.dest ? quic_dest(sk) : quic_source(sk);
 	active = quic_conn_id_active(id_set, info.path_id);

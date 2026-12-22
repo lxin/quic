@@ -346,7 +346,8 @@ u8 quic_conn_id_dead_count(struct quic_conn_id_set *id_set, u32 prior)
 	u8 count = 0;
 
 	list_for_each_entry(common, &id_set->head, list)
-		if (common->dead && common->number >= prior)
+		if (!common->path_id &&
+		    common->dead && common->number >= prior)
 			count++;
 	return count;
 }

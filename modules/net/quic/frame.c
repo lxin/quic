@@ -501,6 +501,8 @@ quic_frame_retire_conn_id_create(struct sock *sk, void *data, u16 type,
 	u32 frame_len;
 
 	p = quic_put_var(buf, type);
+	if (type == QUIC_FRAME_PATH_RETIRE_CONNECTION_ID)
+		p = quic_put_var(p, path_id);
 	p = quic_put_var(p, cid->value);
 	frame_len = (u32)(p - buf);
 
@@ -510,10 +512,11 @@ quic_frame_retire_conn_id_create(struct sock *sk, void *data, u16 type,
 	quic_put_data(frame->data, buf, frame_len);
 	/* Remove the specified connection ID from the destination CID set. */
 	quic_conn_id_retire(id_set, path_id, cid->value);
-	quic_outq(sk)->retire_count++;
+	quic_outq(sk)->retire_count[path_id]++;
 
 	/* Notify the QUIC stack that a CID has been retired. */
 	info.dest = 1;
+	info.path_id = path_id;
 	info.prior_to = quic_conn_id_first_number(id_set, path_id);
 	active = quic_conn_id_active(id_set, path_id);
 	if (!active)
@@ -558,6 +561,8 @@ quic_frame_new_conn_id_create(struct sock *sk, void *data, u16 type, gfp_t gfp)
 	seqno = quic_conn_id_next_number(id_set, path_id);
 
 	p = quic_put_var(buf, type);
+	if (type == QUIC_FRAME_PATH_NEW_CONNECTION_ID)
+		p = quic_put_var(p, path_id);
 	p = quic_put_var(p, seqno);
 	p = quic_put_var(p, cid->value);
 	/* Generate value for the new source connection ID (SCID). */
@@ -590,7 +595,7 @@ quic_frame_new_conn_id_create(struct sock *sk, void *data, u16 type, gfp_t gfp)
 		quic_frame_put(frame);
 		return ERR_PTR(err);
 	}
-	quic_outq(sk)->issue_count++;
+	quic_outq(sk)->issue_count[path_id]++;
 
 	return frame;
 }
@@ -1423,7 +1428,13 @@ static int quic_frame_new_conn_id_process(struct sock *sk,
 	u8 path_id = 0;
 	int err;
 
-	if (!quic_conn_id_active(id_set, path_id)->len) {
+	if (type == QUIC_FRAME_PATH_NEW_CONNECTION_ID) {
+		/* The peer's MAX_PATH_ID may still be in flight. */
+		err = quic_mp_parse_cid_path(frame, &p, &len, &path_id,
+					     quic_paths(sk)->local_max_path_id);
+		if (err)
+			return err;
+	} else if (!quic_conn_id_active(id_set, path_id)->len) {
 		/* rfc9000#section-19.15:
 		 *
 		 * An endpoint that is sending packets with a zero-length
@@ -1459,10 +1470,14 @@ static int quic_frame_new_conn_id_process(struct sock *sk,
 	 * the next CID and retires all earlier ones.
 	 */
 	last = quic_conn_id_last_number(id_set, path_id);
-	if (prior > last && seqno != last + 1)
+	if (last == U32_MAX ? prior != 0 : prior > last && seqno != last + 1)
 		return -EINVAL;
 
-	first = quic_conn_id_first_number(id_set, 0);
+	/* On additional paths, CID 0 can arrive after a higher sequence. */
+	first = path_id ? quic_path(quic_paths(sk), path_id)->retire_prior_to :
+			  quic_conn_id_first_number(id_set, 0);
+	if (first == U32_MAX)
+		first = 0;
 	if (seqno < first) /* This seqno was already used, skip processing. */
 		goto out;
 	if (prior < first)
@@ -1495,7 +1510,8 @@ static int quic_frame_new_conn_id_process(struct sock *sk,
 	if (prior > first &&
 	    (path_id || prior <= quic_conn_id_last_number(id_set, path_id))) {
 		/* Bound unacked RETIRE frames a flooding peer can queue. */
-		if (quic_outq(sk)->retire_count >= id_set->max_count * 2) {
+		if (quic_outq(sk)->retire_count[path_id] >=
+		    id_set->max_count * 2) {
 			frame->errcode =
 				QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
 			return -EINVAL;
@@ -1509,7 +1525,8 @@ static int quic_frame_new_conn_id_process(struct sock *sk,
 	/* If path migration is pending due to missing connection IDs, trigger
 	 * probing on the alternate path to continue the migration.
 	 */
-	if (quic_path_alt_state(quic_paths(sk), QUIC_PATH_ALT_PENDING))
+	if (!path_id &&
+	    quic_path_alt_state(quic_paths(sk), QUIC_PATH_ALT_PENDING))
 		quic_outq_probe_path_alt(sk, true, gfp);
 
 out:
@@ -1530,7 +1547,12 @@ static int quic_frame_retire_conn_id_process(struct sock *sk,
 	u8 path_id = 0;
 	int err;
 
-	if (!quic_conn_id_active(id_set, path_id)->len) {
+	if (type == QUIC_FRAME_PATH_RETIRE_CONNECTION_ID) {
+		err = quic_mp_parse_cid_path(frame, &p, &len, &path_id,
+					     quic_paths(sk)->max_path_id);
+		if (err)
+			return err;
+	} else if (!quic_conn_id_active(id_set, path_id)->len) {
 		/* rfc9000#section-19.16:
 		 *
 		 * An endpoint that provides a zero-length connection ID MUST
@@ -1543,7 +1565,8 @@ static int quic_frame_retire_conn_id_process(struct sock *sk,
 	if (!quic_get_var(&p, &len, &seqno))
 		return -EBADMSG;
 
-	if (QUIC_SKB_CB(frame->skb)->seqno == seqno) {
+	if (quic_path_id(QUIC_SKB_CB(frame->skb)->path) == path_id &&
+	    QUIC_SKB_CB(frame->skb)->seqno == seqno) {
 		/* The sequence number specified in a RETIRE_CONNECTION_ID
 		 * frame MUST NOT refer to the Destination Connection ID field
 		 * of the packet in which the frame is contained. The peer MAY
@@ -1554,6 +1577,10 @@ static int quic_frame_retire_conn_id_process(struct sock *sk,
 	}
 	first = quic_conn_id_first_number(id_set, path_id);
 	last = quic_conn_id_last_number(id_set, path_id);
+	if (first == U32_MAX || last == U32_MAX) {
+		frame->errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
+		return -EINVAL;
+	}
 	if (seqno > last) {
 		/* rfc9000#section-19.16:
 		 *
@@ -1581,6 +1608,7 @@ static int quic_frame_retire_conn_id_process(struct sock *sk,
 		quic_conn_id_retire(id_set, path_id, seqno);
 		first = quic_conn_id_first_number(id_set, path_id);
 		info.prior_to = first;
+		info.path_id = path_id;
 		conn_id = quic_conn_id_active(id_set, path_id);
 		info.active = quic_conn_id_number(conn_id);
 		quic_inq_event_recv(sk, QUIC_EVENT_CONNECTION_ID, &info,
@@ -1592,7 +1620,7 @@ static int quic_frame_retire_conn_id_process(struct sock *sk,
 		goto out;
 
 	/* Bound unacked NEW_CONNECTION_ID frames a flooding peer can force. */
-	if (quic_outq(sk)->issue_count >= id_set->max_count * 2) {
+	if (quic_outq(sk)->issue_count[path_id] >= id_set->max_count * 2) {
 		frame->errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
 		return -EINVAL;
 	}
@@ -2684,13 +2712,19 @@ static void quic_frame_streams_blocked_uni_ack(struct sock *sk,
 static void quic_frame_new_conn_id_ack(struct sock *sk,
 				       struct quic_frame *frame, gfp_t gfp)
 {
-	quic_outq(sk)->issue_count--;
+	int path_id = quic_frame_path_id(frame);
+
+	if (path_id >= 0)
+		quic_outq(sk)->issue_count[path_id]--;
 }
 
 static void quic_frame_retire_conn_id_ack(struct sock *sk,
 					  struct quic_frame *frame, gfp_t gfp)
 {
-	quic_outq(sk)->retire_count--;
+	int path_id = quic_frame_path_id(frame);
+
+	if (path_id >= 0)
+		quic_outq(sk)->retire_count[path_id]--;
 }
 
 static void quic_frame_path_challenge_ack(struct sock *sk,
@@ -2756,7 +2790,8 @@ enum quic_frame_attr {
 #define QUIC_A____IH01 (QUIC_A_0 | QUIC_A_H | QUIC_A_I | QUIC_A_1)
 #define QUIC_A______01 (QUIC_A_0 | QUIC_A_1)
 
-static const struct quic_frame_ops quic_frame_ops[QUIC_FRAME_MAX + 1] = {
+static const struct quic_frame_ops
+quic_frame_ops[QUIC_FRAME_DATAGRAM_LEN + 1] = {
 	/* 0x00 */
 	quic_frame_create_and_process_and_ack(padding, QUIC_A_NP_IH01),
 	quic_frame_create_and_process_and_ack(ping, QUIC_A____IH01),
@@ -2816,29 +2851,50 @@ static const struct quic_frame_ops quic_frame_ops[QUIC_FRAME_MAX + 1] = {
 	quic_frame_create_and_process_and_ack(datagram, QUIC_A______01),
 };
 
+static const struct quic_frame_ops *quic_frame_ops_get(u64 type)
+{
+	if (type <= QUIC_FRAME_DATAGRAM_LEN)
+		return &quic_frame_ops[type];
+	if (quic_frame_path_ack(type))
+		return &quic_frame_ops[QUIC_FRAME_ACK];
+	if (type == QUIC_FRAME_PATH_NEW_CONNECTION_ID)
+		return &quic_frame_ops[QUIC_FRAME_NEW_CONNECTION_ID];
+	if (type == QUIC_FRAME_PATH_RETIRE_CONNECTION_ID)
+		return &quic_frame_ops[QUIC_FRAME_RETIRE_CONNECTION_ID];
+	return NULL;
+}
+
 static bool quic_frame_level_valid(u8 level, u16 type)
 {
-	return !!(quic_frame_ops[type].frame_attr & BIT(level));
+	const struct quic_frame_ops *ops = quic_frame_ops_get(type);
+
+	return ops && !!(ops->frame_attr & BIT(level));
 }
 
 static bool quic_frame_non_probe(u16 type)
 {
-	return !(quic_frame_ops[type].frame_attr & QUIC_A_P);
+	const struct quic_frame_ops *ops = quic_frame_ops_get(type);
+
+	return !ops || !(ops->frame_attr & QUIC_A_P);
 }
 
 bool quic_frame_retransmittable(u16 type)
 {
-	return !!(quic_frame_ops[type].frame_attr & QUIC_A_R);
+	const struct quic_frame_ops *ops = quic_frame_ops_get(type);
+
+	return ops && !!(ops->frame_attr & QUIC_A_R);
 }
 
 bool quic_frame_ack_eliciting(u16 type)
 {
-	return !(quic_frame_ops[type].frame_attr & QUIC_A_N);
+	const struct quic_frame_ops *ops = quic_frame_ops_get(type);
+
+	return !ops || !(ops->frame_attr & QUIC_A_N);
 }
 
 void quic_frame_ack(struct sock *sk, struct quic_frame *frame, gfp_t gfp)
 {
-	quic_frame_ops[frame->type].frame_ack(sk, frame, gfp);
+	quic_frame_ops_get(frame->type)->frame_ack(sk, frame, gfp);
 	quic_frame_put(frame);
 }
 
@@ -2846,6 +2902,7 @@ int quic_frame_process(struct sock *sk, struct quic_frame *frame, gfp_t gfp)
 {
 	struct quic_skb_cb *cb = QUIC_SKB_CB(frame->skb);
 	struct quic_packet *packet = quic_packet(sk);
+	const struct quic_frame_ops *ops;
 	u8 level = frame->level;
 	u64 value;
 	u16 type;
@@ -2869,8 +2926,16 @@ int quic_frame_process(struct sock *sk, struct quic_frame *frame, gfp_t gfp)
 		}
 		frame->len = ret;
 
-		if (value > QUIC_FRAME_MAX ||
-		    !quic_frame_ops[value].frame_attr) {
+		if (value <= QUIC_FRAME_MAX &&
+		    quic_frame_path(value) &&
+		    (!quic_paths(sk)->multipath_enabled ||
+		     level != QUIC_CRYPTO_APP)) {
+			cb->errframe = value;
+			cb->errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
+			return -EINVAL;
+		}
+		ops = quic_frame_ops_get(value);
+		if (!ops || !ops->frame_attr) {
 			pr_debug("%s: unknown frame, type: %llx, level: %d\n",
 				 __func__, value, level);
 			/* rfc9000#section-12.4:
@@ -2894,7 +2959,7 @@ int quic_frame_process(struct sock *sk, struct quic_frame *frame, gfp_t gfp)
 			cb->errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
 			return -EINVAL;
 		}
-		ret = quic_frame_ops[type].frame_process(sk, frame, type, gfp);
+		ret = ops->frame_process(sk, frame, type, gfp);
 		if (ret < 0) {
 			pr_debug("%s: failed, type: %x, level: %d, err: %d\n",
 				 __func__, type, level, ret);
@@ -2933,11 +2998,12 @@ int quic_frame_process(struct sock *sk, struct quic_frame *frame, gfp_t gfp)
 struct quic_frame *quic_frame_create(struct sock *sk, u16 type, void *data,
 				     gfp_t gfp)
 {
+	const struct quic_frame_ops *ops = quic_frame_ops_get(type);
 	struct quic_frame *frame;
 
-	if (type > QUIC_FRAME_MAX)
+	if (!ops || !ops->frame_attr)
 		return ERR_PTR(-EINVAL);
-	frame = quic_frame_ops[type].frame_create(sk, data, type, gfp);
+	frame = ops->frame_create(sk, data, type, gfp);
 	if (IS_ERR(frame)) {
 		pr_debug("%s: failed, type: %x, err: %pe\n", __func__, type,
 			 frame);

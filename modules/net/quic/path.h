@@ -80,6 +80,7 @@ struct quic_path {
 	u32 dst_cookie;
 	u32 pmtu;
 	unsigned long pmtu_stamp;
+	u32 retire_prior_to; /* Destination CID retirement floor */
 	u8 ecn_probes; /* U8_MAX after ECN validation fails */
 	u8 ecn_enabled:1;
 
@@ -145,6 +146,7 @@ struct quic_path_group {
 
 	u8 multipath_enabled:1; /* RFC 10069 negotiated */
 	u32 max_path_id;
+	u32 local_max_path_id;
 };
 
 /* Published once and freed by the RCU-delayed socket destructor.

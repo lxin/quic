@@ -75,8 +75,8 @@ struct quic_outqueue {
 	/* Disable Nagle-like coalescing for STREAM data */
 	u8 stream_data_nodelay:1;
 	u8 close_pending:1; /* CONNECTION_CLOSE frame pending transmission */
-	u8 retire_count;    /* Unacked RETIRE_CONNECTION_ID frames */
-	u8 issue_count;     /* Unacked NEW_CONNECTION_ID frames */
+	u8 retire_count[QUIC_MAX_PATHS]; /* Unacked CID retirements */
+	u8 issue_count[QUIC_MAX_PATHS];  /* Unacked CID issuances */
 
 	/* Close Information */
 	u32 close_frame;   /* Frame type in CONNECTION_CLOSE */

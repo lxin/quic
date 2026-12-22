@@ -1642,7 +1642,7 @@ int quic_outq_transmit_reset_stream(struct sock *sk, struct quic_stream *stream,
 
 /* Send NEW_CONNECTION_ID frames for sequence numbers (last known + 1) ..
  * (max_count + prior + dead - 1); dead (count - use_count) covers retired CIDs
- * still on the list, so an out-of-order retirement still issues replacements.
+ * above prior, so an out-of-order retirement still issues replacements.
  */
 int quic_outq_transmit_new_conn_id(struct sock *sk, u64 prior, u8 path,
 				   u8 path_id, bool cork, gfp_t gfp)
@@ -1650,15 +1650,28 @@ int quic_outq_transmit_new_conn_id(struct sock *sk, u64 prior, u8 path,
 	struct quic_pathinfo info = { .path_id = path_id };
 	struct quic_conn_id_set *id_set = quic_source(sk);
 	u64 max, seqno, next;
+	u16 type;
 	int err;
 
+	if (path_id && !quic_mp_allowed(quic_paths(sk), path_id))
+		return -EINVAL;
+
 	next = quic_conn_id_next_number(id_set, path_id);
-	max = id_set->max_count + prior +
-	      quic_conn_id_dead_count(id_set, prior);
+	if (path_id) {
+		/* Replenish retired IDs, respecting the requested floor. */
+		type = QUIC_FRAME_PATH_NEW_CONNECTION_ID;
+		prior = max_t(u64, prior, next - id_set->use_count[path_id]);
+		max = prior + id_set->max_count;
+	} else {
+		type = QUIC_FRAME_NEW_CONNECTION_ID;
+		max = id_set->max_count + prior +
+		      quic_conn_id_dead_count(id_set, prior);
+	}
+
 	info.value = prior;
 	for (seqno = next; seqno < max; seqno++) {
-		err = quic_outq_transmit_frame(sk, QUIC_FRAME_NEW_CONNECTION_ID,
-					       &info, path, true, gfp);
+		err = quic_outq_transmit_frame(sk, type, &info, path, true,
+					       gfp);
 		if (err)
 			return err;
 	}
@@ -1677,17 +1690,28 @@ int quic_outq_transmit_retire_conn_id(struct sock *sk, u64 prior, u8 path,
 {
 	struct quic_pathinfo info = { .path_id = path_id };
 	struct quic_conn_id_set *id_set = quic_dest(sk);
+	struct quic_path *p = NULL;
 	u64 seqno, first;
+	u16 type;
 	int err;
 
-	first = quic_conn_id_first_number(id_set, 0);
+	if (path_id) {
+		type = QUIC_FRAME_PATH_RETIRE_CONNECTION_ID;
+		p = quic_path(quic_paths(sk), path_id);
+		first = p->retire_prior_to;
+	} else {
+		type = QUIC_FRAME_RETIRE_CONNECTION_ID;
+		first = quic_conn_id_first_number(id_set, 0);
+	}
+
 	for (seqno = first; seqno < prior; seqno++) {
 		info.value = seqno;
 		err = quic_outq_transmit_frame(sk,
-					       QUIC_FRAME_RETIRE_CONNECTION_ID,
-					       &info, path, true, gfp);
+					       type, &info, path, true, gfp);
 		if (err)
 			return err;
+		if (p)
+			p->retire_prior_to = seqno + 1;
 	}
 	if (!cork)
 		quic_outq_transmit(sk, gfp);

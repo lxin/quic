@@ -56,3 +56,10 @@ static inline s64 quic_mp_frame_order(struct quic_path_group *paths, u8 level,
 		return pn;
 	return quic_multipath(paths)->frame_order++;
 }
+
+static inline bool quic_mp_cid_allowed(struct sock *sk, u8 id)
+{
+	struct quic_path_group *paths = quic_paths(sk);
+
+	return !id || quic_mp_allowed(paths, id);
+}
