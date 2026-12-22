@@ -1369,6 +1369,10 @@ static int quic_packet_retry_process(struct sock *sk, struct sk_buff *skb)
 	 * (Retransmit CRYPTO in Initial packet, save token in quic_token()).
 	 */
 	quic_outq_retransmit_all(sk, QUIC_CRYPTO_INITIAL);
+	/* rfc9000#section-17.2.3: resend 0-RTT data, which the server has
+	 * likely discarded.  Only 0-RTT packets are in the APP space here.
+	 */
+	quic_outq_retransmit_all(sk, QUIC_CRYPTO_APP);
 	quic_outq_update_loss_timer(sk);
 	quic_outq_transmit(sk, gfp);
 
