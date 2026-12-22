@@ -192,6 +192,16 @@ out:
 #define QUIC_RCVBUF_OOO_LIMIT(sk)	((sk)->sk_rcvbuf / 4 * 3)
 /* Max distance of buffered CRYPTO data from the in-order point, per level. */
 #define QUIC_INQ_CRYPTO_OOO_MAX		(256 * 1024)
+/* rfc9000#section-7.5:
+ *
+ * Implementations MUST support buffering at least 4096 bytes of data
+ * received in out-of-order CRYPTO frames.
+ */
+#define QUIC_INQ_CRYPTO_OOO_MIN		4096
+/* Max out-of-order CRYPTO frames per level, to bound the sorted insert below:
+ * enough to buffer QUIC_INQ_CRYPTO_OOO_MIN bytes even in 1-byte frames.
+ */
+#define QUIC_INQ_CRYPTO_OOO_FRAGS	QUIC_INQ_CRYPTO_OOO_MIN
 
 /* Process an incoming QUIC stream frame.
  *
@@ -492,9 +502,9 @@ out:
 int quic_inq_handshake_recv(struct sock *sk, struct quic_frame *frame,
 			    gfp_t gfp)
 {
-	u64 offset = frame->offset, crypto_offset;
+	u64 offset = frame->offset, crypto_offset, dist;
 	struct quic_inqueue *inq = quic_inq(sk);
-	int rcvbuf = sk->sk_rcvbuf;
+	u32 rcvbuf = sk->sk_rcvbuf;
 	struct quic_crypto *crypto;
 	u8 level = frame->level;
 	struct list_head *head;
@@ -532,8 +542,23 @@ int quic_inq_handshake_recv(struct sock *sk, struct quic_frame *frame,
 		return -EINVAL;
 	}
 
-	if (crypto_offset < offset)
-		rcvbuf = QUIC_RCVBUF_OOO_LIMIT(sk);
+	if (crypto_offset < offset) {
+		/* offset < 2^62 and bytes < 2^16: no overflow. */
+		dist = offset + frame->bytes - crypto_offset;
+		if (dist > QUIC_INQ_CRYPTO_OOO_MAX) {
+			frame->errcode =
+				QUIC_TRANSPORT_ERROR_CRYPTO_BUF_EXCEEDED;
+			return -ENOBUFS;
+		}
+		/* Leave room for the first QUIC_INQ_CRYPTO_OOO_MIN bytes, also
+		 * as 1-byte frames, whose metadata is charged too.
+		 */
+		if (offset - crypto_offset <= QUIC_INQ_CRYPTO_OOO_MIN)
+			rcvbuf += QUIC_INQ_CRYPTO_OOO_MIN *
+				  (1 + sizeof(*frame));
+		else
+			rcvbuf = QUIC_RCVBUF_OOO_LIMIT(sk);
+	}
 	if (sk_rmem_alloc_get(sk) + frame->bytes > rcvbuf ||
 	    !quic_sk_rmem_schedule(sk, frame->bytes)) {
 		/* rfc9000#section-7.5:
@@ -550,13 +575,6 @@ int quic_inq_handshake_recv(struct sock *sk, struct quic_frame *frame,
 
 	head = &inq->handshake_list;
 	if (offset > crypto_offset) {
-		/* offset < 2^62 and bytes < 2^16: no overflow. */
-		if (offset + frame->bytes - crypto_offset >
-		    QUIC_INQ_CRYPTO_OOO_MAX) {
-			frame->errcode =
-				QUIC_TRANSPORT_ERROR_CRYPTO_BUF_EXCEEDED;
-			return -ENOBUFS;
-		}
 		list_for_each_entry(pos, head, list) {
 			if (pos->level < level)
 				continue;
@@ -573,8 +591,14 @@ int quic_inq_handshake_recv(struct sock *sk, struct quic_frame *frame,
 				return 0;
 			}
 		}
+		if (crypto->recv_frags >= QUIC_INQ_CRYPTO_OOO_FRAGS) {
+			frame->errcode =
+				QUIC_TRANSPORT_ERROR_CRYPTO_BUF_EXCEEDED;
+			return -ENOBUFS;
+		}
 		quic_inq_rcharge(frame, sk);
 		list_add_tail(&frame->list, head);
+		crypto->recv_frags++;
 		return 0;
 	}
 
@@ -589,6 +613,7 @@ int quic_inq_handshake_recv(struct sock *sk, struct quic_frame *frame,
 		if (frame->offset > crypto->recv_offset)
 			break;
 		list_del(&frame->list);
+		crypto->recv_frags--;
 		if (crypto->recv_offset >= frame->offset + frame->bytes) {
 			quic_inq_rfree(frame, sk);
 			quic_frame_put(frame);

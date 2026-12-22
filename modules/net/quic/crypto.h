@@ -61,6 +61,7 @@ struct quic_crypto {
 	u8 recv_ready:1;   /* RX decryption context is initialized */
 	u8 discarded:1;    /* Keys were discarded; must not be reinstalled */
 	u8 key_phase:1;    /* Current key phase being used (0 or 1) */
+	u16 recv_frags;    /* Out-of-order CRYPTO frames queued */
 
 	u64 send_offset; /* Number of handshake bytes sent by user */
 	u64 recv_offset; /* Number of handshake bytes read by user */
