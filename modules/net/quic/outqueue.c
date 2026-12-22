@@ -927,21 +927,41 @@ static void quic_outq_psent_list_purge(struct sock *sk, u8 level, gfp_t gfp)
 	}
 }
 
-/* Purge control_list frames of a discarded packet number space: they can no
- * longer be sent once the space's keys are dropped.
- */
-static void quic_outq_control_list_purge(struct sock *sk, u8 level)
+/* Purge frames from a list, filtered by stream or crypto level. */
+static void quic_outq_list_purge_level(struct sock *sk, struct list_head *head,
+				       struct quic_stream *stream, u8 level)
 {
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_frame *frame, *next;
 	int len = 0, bytes = 0;
 
-	list_for_each_entry_safe(frame, next, &outq->control_list, list) {
-		if (frame->level != level)
-			continue;
+	list_for_each_entry_safe(frame, next, head, list) {
+		if (stream) {
+			if (frame->stream != stream)
+				continue;
+			/* Purge the frames only after the corresponding stream
+			 * side closes. An unacked RESET_STREAM must survive
+			 * until its own ack, so a peer reset cannot drop it.
+			 */
+			if (quic_frame_recv_ctrl(frame->type)) {
+				if (stream->recv.state <
+				    QUIC_STREAM_RECV_STATE_RECVD)
+					continue;
+			} else if (stream->send.state <
+				   QUIC_STREAM_SEND_STATE_RECVD ||
+				   frame->type == QUIC_FRAME_RESET_STREAM) {
+				continue;
+			}
+		} else if (level != QUIC_CRYPTO_MAX) {
+			if (frame->level != level)
+				continue;
+		}
 
+		if (head == &outq->stream_list)
+			outq->stream_list_len -= frame->len;
 		if (frame->number < 0)
 			outq->unsent_bytes -= frame->bytes;
+
 		len += quic_frame_size(frame);
 		bytes += frame->bytes;
 		list_del_init(&frame->list);
@@ -949,6 +969,15 @@ static void quic_outq_control_list_purge(struct sock *sk, u8 level)
 	}
 	outq->unacked_bytes -= bytes;
 	quic_outq_data_wfree(len, sk);
+}
+
+/* Purge frames from an outq list: only those for a given stream, or all if
+ * stream is NULL.
+ */
+void quic_outq_list_purge(struct sock *sk, struct list_head *head,
+			  struct quic_stream *stream)
+{
+	quic_outq_list_purge_level(sk, head, stream, QUIC_CRYPTO_MAX);
 }
 
 /* rfc9002#section-a.11: OnPacketNumberSpaceDiscarded()
@@ -971,7 +1000,8 @@ void quic_outq_space_discard(struct sock *sk, u8 level, gfp_t gfp)
 		return;
 
 	quic_outq_psent_list_purge(sk, level, gfp);
-	quic_outq_control_list_purge(sk, level);
+	quic_outq_list_purge_level(sk, &outq->control_list, NULL, level);
+	quic_outq_list_purge_level(sk, &outq->transmitted_list, NULL, level);
 	quic_crypto_discard(crypto);
 
 	outq->pto_count = 0;
@@ -1660,49 +1690,6 @@ void quic_outq_init(struct sock *sk)
 	INIT_LIST_HEAD(&outq->datagram_list);
 	INIT_LIST_HEAD(&outq->transmitted_list);
 	INIT_LIST_HEAD(&outq->packet_sent_list);
-}
-
-/* Purge frames from an outq list: only those for a given stream, or all if
- * stream is NULL.
- */
-void quic_outq_list_purge(struct sock *sk, struct list_head *head,
-			  struct quic_stream *stream)
-{
-	struct quic_outqueue *outq = quic_outq(sk);
-	struct quic_frame *frame, *next;
-	int len = 0, bytes = 0;
-
-	list_for_each_entry_safe(frame, next, head, list) {
-		if (stream) {
-			if (frame->stream != stream)
-				continue;
-			/* Purge the frames only after the corresponding stream
-			 * side closes. An unacked RESET_STREAM must survive
-			 * until its own ack, so a peer reset cannot drop it.
-			 */
-			if (quic_frame_recv_ctrl(frame->type)) {
-				if (stream->recv.state <
-				    QUIC_STREAM_RECV_STATE_RECVD)
-					continue;
-			} else if (stream->send.state <
-				   QUIC_STREAM_SEND_STATE_RECVD ||
-				   frame->type == QUIC_FRAME_RESET_STREAM) {
-				continue;
-			}
-		}
-
-		if (head == &outq->stream_list)
-			outq->stream_list_len -= frame->len;
-		if (frame->number < 0)
-			outq->unsent_bytes -= frame->bytes;
-
-		len += quic_frame_size(frame);
-		bytes += frame->bytes;
-		list_del_init(&frame->list);
-		quic_frame_put(frame);
-	}
-	outq->unacked_bytes -= bytes;
-	quic_outq_data_wfree(len, sk);
 }
 
 void quic_outq_free(struct sock *sk)
