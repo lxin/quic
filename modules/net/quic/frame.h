@@ -87,6 +87,7 @@ struct quic_msginfo {
 	struct iov_iter *msg;       /* Iterator over message data to send */
 	u32 flags; /* Flags controlling stream frame creation */
 	u8 level;  /* Encryption level for this frame */
+	u8 path_id; /* RFC 10069 path selected by the application */
 };
 
 /* Arguments passed to create a PING frame */

@@ -503,7 +503,8 @@ int quic_outq_stream_append(struct sock *sk, struct quic_msginfo *info,
 	 * (i.e., !nodelay) and it hasn't been transmitted yet (number < 0).
 	 */
 	frame = list_last_entry(head, struct quic_frame, list);
-	if (frame->stream != stream || frame->nodelay || frame->number >= 0)
+	if (frame->stream != stream || frame->nodelay || frame->number >= 0 ||
+	    frame->path != quic_slot_id(info->path_id))
 		return -EINVAL;
 
 	len = frame->len;

@@ -686,3 +686,187 @@ const struct quic_frame_ops quic_frame_mp_ops = {
 	/* Retransmittable, 1-RTT only. */
 	.frame_attr	= BIT(QUIC_CRYPTO_MAX) | BIT(QUIC_CRYPTO_APP),
 };
+
+int quic_mp_select_path(struct sock *sk, struct quic_stream_info *info)
+{
+	struct quic_path_group *paths = quic_paths(sk);
+	struct quic_path *path;
+
+	if (!(info->stream_flags & MSG_QUIC_STREAM_PATH))
+		info->path_id = quic_path_id(quic_mp_ack_path(sk, 0));
+	if (!info->path_id)
+		return paths->path[0].abandoned ? -ENETUNREACH : 0;
+	if (!quic_is_established(sk) || !quic_mp_allowed(paths, info->path_id))
+		return -EINVAL;
+
+	path = quic_path(paths, info->path_id);
+	if (!path->used || path->abandoned)
+		return -EINVAL;
+	return path->validated ? 0 : -EAGAIN;
+}
+
+static void quic_mp_uninit_path(struct sock *sk, u8 path_id)
+{
+	struct quic_multipath *mp = quic_multipath(quic_paths(sk));
+	struct quic_pnspace *space = mp->space[path_id - 1];
+
+	if (space) {
+		quic_pnspace_free(space);
+		kfree(space);
+	}
+	mp->space[path_id - 1] = NULL;
+	kfree(mp->cong[path_id - 1]);
+	mp->cong[path_id - 1] = NULL;
+	quic_outq_sync_window(sk);
+}
+
+static int quic_mp_open_path(struct sock *sk, struct quic_path_info *info)
+{
+	struct quic_path_group *paths = quic_paths(sk);
+	u8 slot = quic_slot_id(info->path_id);
+	struct quic_path *path, *other;
+	union quic_addr local, remote;
+	u8 path_id = info->path_id;
+	bool new_state;
+	int err;
+	u8 i;
+
+	path = quic_slot(paths, slot);
+	if (quic_is_serv(sk) || !path_id || path->used || path->abandoned)
+		return -EINVAL;
+	if (!quic_is_confirmed(sk))
+		return -EAGAIN;
+
+	if (!quic_mp_has_conn_ids(sk, path_id)) {
+		quic_mp_request_cid(sk, path_id, GFP_KERNEL);
+		return -EAGAIN;
+	}
+
+	err = quic_get_user_addr(sk, &local,
+				 (struct sockaddr *)&info->local_addr,
+				 sizeof(info->local_addr), true, false);
+	if (err)
+		return err;
+	err = quic_get_user_addr(sk, &remote,
+				 (struct sockaddr *)&info->remote_addr,
+				 sizeof(info->remote_addr), false, false);
+	if (err)
+		return err;
+	if (!remote.v4.sin_port || local.sa.sa_family != remote.sa.sa_family)
+		return -EINVAL;
+	quic_for_each_path(paths, i, 0) {
+		other = quic_path(paths, i);
+		if (other->udp_sk &&
+		    quic_cmp_sk_addr(sk, &other->saddr, &local) &&
+		    quic_cmp_sk_addr(sk, &other->daddr, &remote))
+			return -EINVAL;
+	}
+	other = quic_slot(paths, 1);
+	if (other->udp_sk && quic_cmp_sk_addr(sk, &other->saddr, &local) &&
+	    quic_cmp_sk_addr(sk, &other->daddr, &remote))
+		return -EINVAL;
+	/* RFC 10069, 2.2 forbids new paths to the peer's handshake address. */
+	if (paths->disable_saddr_alt) {
+		union quic_addr *addr = &quic_multipath(paths)->handshake_addr;
+
+		if (!addr->v4.sin_port)
+			addr = quic_path_daddr(paths, 0);
+		if (quic_cmp_sk_addr(sk, addr, &remote))
+			return -EINVAL;
+	}
+
+	quic_path_set_saddr(paths, slot, &local);
+	quic_path_set_daddr(paths, slot, &remote);
+	err = quic_path_bind(sk, paths, slot);
+	if (err)
+		goto unbind;
+	new_state = !quic_pnspace(sk, QUIC_CRYPTO_APP, path_id);
+	err = quic_packet_update(sk, QUIC_CRYPTO_APP, slot, true);
+	if (err)
+		goto uninit;
+	err = quic_mp_probe_path(sk, slot, false, GFP_KERNEL);
+	if (!err)
+		return 0;
+uninit:
+	if (new_state)
+		quic_mp_uninit_path(sk, path_id);
+unbind:
+	quic_path_unbind(sk, paths, slot);
+	return err;
+}
+
+static int quic_mp_set_status(struct sock *sk, u8 path_id, bool backup)
+{
+	struct quic_path *path = quic_path(quic_paths(sk), path_id);
+	struct quic_pathinfo info = { .path_id = path_id };
+	u16 type;
+	int err;
+
+	/* RFC 10069, 4.3 permits status updates before first use. */
+	if (path->abandoned)
+		return -EINVAL;
+	if (path->backup == backup)
+		return 0;
+	if (path->status_seq >= QUIC_VARINT_8BYTE_MAX)
+		return -EOVERFLOW;
+
+	info.value = path->status_seq++;
+	type = backup ? QUIC_FRAME_PATH_STATUS_BACKUP :
+			QUIC_FRAME_PATH_STATUS_AVAILABLE;
+	err = quic_outq_transmit_frame(sk, type, &info, 0, false, GFP_KERNEL);
+	if (!err)
+		path->backup = backup;
+	return err;
+}
+
+int quic_mp_set_path(struct sock *sk, struct quic_path_info *info, u32 len)
+{
+	struct quic_path_group *paths = quic_paths(sk);
+
+	if (len < sizeof(*info) || !quic_is_established(sk) ||
+	    !quic_mp_allowed(paths, info->path_id))
+		return -EINVAL;
+
+	switch (info->operation) {
+	case QUIC_PATH_OPEN:
+		return quic_mp_open_path(sk, info);
+	case QUIC_PATH_ABANDON:
+		return quic_mp_abandon_path(sk, info->path_id,
+					    QUIC_APPLICATION_ABANDON_PATH,
+					    GFP_KERNEL);
+	case QUIC_PATH_BACKUP:
+	case QUIC_PATH_AVAILABLE:
+		return quic_mp_set_status(sk, info->path_id,
+					  info->operation == QUIC_PATH_BACKUP);
+	default:
+		return -EINVAL;
+	}
+}
+
+int quic_mp_get_path(struct sock *sk, u32 len, sockptr_t optval,
+		     sockptr_t optlen)
+{
+	struct quic_path_group *paths = quic_paths(sk);
+	struct quic_path_status status = {};
+	struct quic_path *path;
+
+	if (len < sizeof(status.path_id))
+		return -EINVAL;
+	len = min_t(u32, len, sizeof(status));
+	if (copy_from_sockptr(&status.path_id, optval, sizeof(status.path_id)))
+		return -EFAULT;
+	if (status.path_id && !quic_mp_allowed(paths, status.path_id))
+		return -EINVAL;
+
+	path = quic_path(paths, status.path_id);
+	status.used = !status.path_id || path->used;
+	status.validated = status.path_id ? path->validated : paths->validated;
+	status.abandoned = path->abandoned;
+	status.backup = path->backup;
+	status.peer_backup = path->peer_backup;
+
+	if (copy_to_sockptr(optlen, &len, sizeof(len)) ||
+	    copy_to_sockptr(optval, &status, len))
+		return -EFAULT;
+	return 0;
+}

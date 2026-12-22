@@ -136,3 +136,8 @@ bool quic_mp_retransmit_probe(struct sock *sk, gfp_t gfp);
 void quic_mp_rebind(struct sock *sk, struct sk_buff *skb, gfp_t gfp);
 
 extern const struct quic_frame_ops quic_frame_mp_ops;
+
+int quic_mp_select_path(struct sock *sk, struct quic_stream_info *info);
+int quic_mp_set_path(struct sock *sk, struct quic_path_info *info, u32 len);
+int quic_mp_get_path(struct sock *sk, u32 len, sockptr_t optval,
+		     sockptr_t optlen);

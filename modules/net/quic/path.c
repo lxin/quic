@@ -291,8 +291,12 @@ void quic_path_share_usock(struct quic_path_group *npaths,
  */
 void quic_path_swap(struct quic_path_group *paths)
 {
+	struct quic_multipath *mp = quic_multipath(paths);
 	struct quic_path path = paths->path[0];
 	bool swap;
+
+	if (mp && !mp->handshake_addr.v4.sin_port)
+		mp->handshake_addr = path.daddr;
 
 	paths->alt_state = QUIC_PATH_ALT_SWAPPED;
 	quic_pmtu_sock_update(paths, 1, NULL);

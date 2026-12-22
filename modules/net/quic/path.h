@@ -84,6 +84,7 @@ struct quic_path {
 	unsigned long pmtu_stamp;
 	u64 expires; /* Validation or draining deadline in microseconds */
 	u64 peer_status_seq;
+	u64 status_seq;
 	u32 retire_prior_to; /* Destination CID retirement floor */
 	u32 ampl_sndlen;
 	u32 ampl_rcvlen;
@@ -98,6 +99,7 @@ struct quic_path {
 	u8 abandoned:1;
 	u8 peer_backup:1;
 	u8 peer_status_seen:1;
+	u8 backup:1;
 
 	/* Wrapped UDP socket for receiving QUIC */
 	struct quic_udp_sock *udp_sk;
@@ -112,6 +114,7 @@ struct quic_multipath {
 	struct quic_pnspace *space[QUIC_MAX_PATHS - 1];
 	struct quic_cong *cong[QUIC_MAX_PATHS - 1];
 	union quic_addr previous[QUIC_MAX_PATHS - 1];
+	union quic_addr handshake_addr;
 	u64 abandon_error[QUIC_MAX_PATHS];
 	u64 frame_order;
 	s64 key_update_pn[QUIC_MAX_PATHS]; /* First PN in the new phase */

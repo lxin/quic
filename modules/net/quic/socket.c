@@ -917,7 +917,8 @@ static int quic_msghdr_parse(struct sock *sk, struct msghdr *msg,
 		case QUIC_STREAM_INFO:
 			quic_copy_common(sinfo, sizeof(*sinfo), CMSG_DATA(cmsg),
 					 cmsg->cmsg_len - CMSG_LEN(0));
-			if (sinfo->stream_flags & ~QUIC_MSG_STREAM_FLAGS)
+			if (sinfo->stream_flags &
+			    ~(QUIC_MSG_STREAM_FLAGS | MSG_QUIC_STREAM_PATH))
 				return -EINVAL;
 			*has_sinfo = true;
 			break;
@@ -1274,6 +1275,11 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 				&has_sinfo);
 	if (err)
 		goto err;
+	if ((has_hinfo || (flags & MSG_QUIC_DATAGRAM)) &&
+	    (sinfo.stream_flags & MSG_QUIC_STREAM_PATH)) {
+		err = -EINVAL;
+		goto err;
+	}
 
 	timeo = sock_sndtimeo(sk, msg->msg_flags & MSG_DONTWAIT);
 
@@ -1323,6 +1329,7 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 			/* Set packet context (overhead, MSS, etc.) before
 			 * fragmentation.
 			 */
+			slot = level ? 0 : quic_mp_ack_path(sk, 0);
 			if (quic_packet_update(sk, level, slot, !bytes)) {
 				if (!bytes) {
 					err = -ENETUNREACH;
@@ -1353,6 +1360,7 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 			bytes += frame->bytes;
 			/* Pass the delay flag to outqueue. */
 			outq->force_delay = delay;
+			frame->path = slot;
 			/* Advance crypto offset. */
 			crypto->send_offset += frame->bytes;
 			quic_outq_ctrl_tail(sk, frame, delay, gfp);
@@ -1382,6 +1390,7 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 			if (err)
 				goto err;
 		}
+		slot = quic_mp_ack_path(sk, 0);
 		if (quic_packet_update(sk, level, slot, true)) {
 			err = -ENETUNREACH;
 			goto err;
@@ -1394,11 +1403,16 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 		}
 		bytes += frame->bytes;
 		outq->force_delay = delay;
+		frame->path = slot;
 		quic_outq_dgram_tail(sk, frame, delay);
 		goto out;
 	}
 
 	/* Stream Messages Send Path. */
+	err = quic_mp_select_path(sk, &sinfo);
+	if (err)
+		goto err;
+
 	if (!msg_len) { /* Allow stream FIN without data. */
 		if (!(sinfo.stream_flags & MSG_QUIC_STREAM_FIN)) {
 			err = -EMSGSIZE;
@@ -1413,10 +1427,16 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 		goto err;
 	}
 
+	/* Waiting for a stream may have released the socket lock. */
+	err = quic_mp_select_path(sk, &sinfo);
+	if (err)
+		goto err;
+
 	/* Logic is similar to handshake messages send path. */
 	msginfo.stream = stream;
 	msginfo.msg = &msg->msg_iter;
 	msginfo.flags = sinfo.stream_flags;
+	msginfo.path_id = sinfo.path_id;
 
 	do {
 		if (!quic_sock_stream_writable(sk, stream, sinfo.stream_flags,
@@ -1438,9 +1458,17 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 					goto err;
 				goto out;
 			}
+			err = quic_mp_select_path(sk, &sinfo);
+			if (err) {
+				if (!bytes)
+					goto err;
+				goto out;
+			}
+			msginfo.path_id = sinfo.path_id;
 		}
 
-		if (quic_packet_update(sk, level, 0, !bytes)) {
+		if (quic_packet_update(sk, level, quic_slot_id(sinfo.path_id),
+				       !bytes)) {
 			if (!bytes) {
 				err = -ENETUNREACH;
 				goto err;
@@ -2874,6 +2902,9 @@ int quic_do_setsockopt(struct sock *sk, int optname, sockptr_t optval,
 		if (kopt)
 			memzero_explicit(kopt, optlen);
 		break;
+	case QUIC_SOCKOPT_PATH:
+		retval = quic_mp_set_path(sk, kopt, optlen);
+		break;
 	default:
 		retval = -ENOPROTOOPT;
 		break;
@@ -3232,6 +3263,9 @@ int quic_do_getsockopt(struct sock *sk, int optname, sockptr_t optval,
 	case QUIC_SOCKOPT_TRANSPORT_PARAM_EXT:
 		retval = quic_sock_get_transport_params_ext(sk, len, optval,
 							    optlen);
+		break;
+	case QUIC_SOCKOPT_PATH:
+		retval = quic_mp_get_path(sk, len, optval, optlen);
 		break;
 	default:
 		retval = -ENOPROTOOPT;

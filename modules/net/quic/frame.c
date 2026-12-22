@@ -349,6 +349,7 @@ quic_frame_stream_create(struct sock *sk, void *data, u16 type, gfp_t gfp)
 	if (!frame)
 		return ERR_PTR(-ENOMEM);
 	frame->stream = stream;
+	frame->path = quic_slot_id(info->path_id);
 
 	if (msg_len) { /* Allocate and attach frame fragment for the payload. */
 		frag = quic_frame_frag_alloc(msg_len);

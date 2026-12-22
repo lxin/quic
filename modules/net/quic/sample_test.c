@@ -97,6 +97,7 @@ static int quic_test_sendmsg(struct socket *sock, const void *msg, int len,
 	sinfo = CMSG_DATA(cmsg);
 	sinfo->stream_id = sid;
 	sinfo->stream_flags = flags;
+	sinfo->path_id = 0;
 
 	return kernel_sendmsg(sock, &outmsg, &iov, 1, len);
 }
