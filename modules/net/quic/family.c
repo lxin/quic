@@ -204,8 +204,7 @@ static void quic_v4_lower_xmit(struct sock *sk, struct sk_buff *skb,
 	    dst_mtu(dst) >= quic_encap_len(da) + QUIC_MIN_UDP_PAYLOAD)
 		df = htons(IP_DF);
 
-	if (cb->ecn)
-		tos = (tos & ~INET_ECN_MASK) | cb->ecn;
+	tos = (tos & ~INET_ECN_MASK) | cb->ecn;
 	ttl = READ_ONCE(inet_sk(sk)->uc_ttl);
 	if (ttl < 0)
 		ttl = ip4_dst_hoplimit(dst);
@@ -234,8 +233,7 @@ static void quic_v6_lower_xmit(struct sock *sk, struct sk_buff *skb,
 		 __func__, skb, skb->len, cb->number, &fl6->saddr,
 		 ntohs(fl6->fl6_sport), &fl6->daddr, ntohs(fl6->fl6_dport));
 
-	if (cb->ecn)
-		tc = (tc & ~INET_ECN_MASK) | cb->ecn;
+	tc = (tc & ~INET_ECN_MASK) | cb->ecn;
 	ttl = ip6_sk_dst_hoplimit(inet6_sk(sk), fl6, dst);
 	label = ip6_make_flowlabel(sock_net(sk), skb, fl6->flowlabel, true,
 				   fl6);

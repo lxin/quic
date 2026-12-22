@@ -39,6 +39,7 @@ quic_mp_init_path(struct sock *sk, u8 path_id, gfp_t gfp)
 	cong->max_ack_delay = base->max_ack_delay;
 	quic_cong_set_mss(cong, quic_packet(sk)->mss);
 	mp->cong[path_id - 1] = cong;
+	quic_outq_sync_window(sk);
 	return space;
 }
 

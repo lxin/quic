@@ -2519,7 +2519,9 @@ static void quic_packet_pack_frames(struct sock *sk, struct sk_buff *skb,
 	u64 now = quic_ktime_get_us();
 	struct quic_pnspace *space;
 	u8 *p = skb->data + off;
+	struct quic_path *path;
 	s64 number;
+	bool ecn;
 
 	space = quic_pnspace(sk, packet->level, path_id);
 	number = space->next_pn++;
@@ -2554,7 +2556,8 @@ static void quic_packet_pack_frames(struct sock *sk, struct sk_buff *skb,
 			/* First time sending: record packet number and adjust
 			 * unsent byte count.
 			 */
-			frame->number = number;
+			frame->number = quic_mp_frame_order(paths, frame->level,
+							    number);
 			outq->unsent_bytes -= frame->bytes;
 		}
 		/* Move frame to transmitted queue. */
@@ -2572,6 +2575,11 @@ static void quic_packet_pack_frames(struct sock *sk, struct sk_buff *skb,
 	if (quic_is_serv(sk) && !paths->validated)
 		paths->ampl_sndlen += packet->len;
 
+	path = quic_slot(paths, packet->path);
+	ecn = packet->level == QUIC_CRYPTO_APP &&
+	      (path_id || !paths->alt_state);
+	if (ecn && path->ecn_enabled)
+		cb->ecn = INET_ECN_ECT_0;
 	if (!sent) /* Packet doesn't need ACK/loss tracking. */
 		return;
 
@@ -2587,13 +2595,12 @@ static void quic_packet_pack_frames(struct sock *sk, struct sk_buff *skb,
 	 * The endpoint sets an ECT(0) codepoint in the IP header of early
 	 * outgoing packets sent on a new path to the peer.
 	 */
-	if (packet->level == QUIC_CRYPTO_APP &&
-	    paths->ecn_probes < QUIC_MAX_ECN_PROBES &&
-	    quic_path_alt_state(paths, QUIC_PATH_ALT_NONE)) {
-		paths->ecn_probes++;
+	if (ecn && !path->ecn_enabled &&
+	    path->ecn_probes < QUIC_MAX_ECN_PROBES) {
+		path->ecn_probes++;
 		cb->ecn = INET_ECN_ECT_0;
-		sent->ecn = INET_ECN_ECT_0;
 	}
+	sent->ecn = cb->ecn;
 	/* Fill metadata for this sent packet.  Convert CRYPTO level to PN
 	 * space level since 0-RTT and 1-RTT share PN space.
 	 */
@@ -2601,7 +2608,7 @@ static void quic_packet_pack_frames(struct sock *sk, struct sk_buff *skb,
 	sent->sent_time = now;
 	sent->len = packet->len;
 	sent->level = (packet->level % QUIC_CRYPTO_EARLY);
-	sent->path_id = quic_path_id(packet->path);
+	sent->path_id = path_id;
 
 	space->inflight += sent->len;
 	outq->inflight += sent->len;
@@ -2624,7 +2631,6 @@ static struct quic_packet_sent *quic_packet_sent_alloc(u16 frames, gfp_t gfp)
 	if (sent) {
 		sent->frames = 0;
 		sent->gap = 0;
-		sent->ecn = 0;
 	}
 
 	return sent;
@@ -2948,7 +2954,7 @@ void quic_packet_mss_update(struct sock *sk, u32 mss, u8 path_id)
 	if (cong->mss == mss)
 		return;
 	quic_cong_set_mss(cong, mss);
-	quic_outq_sync_window(sk, cong->window);
+	quic_outq_sync_window(sk);
 }
 
 /* Perform routing for the QUIC packet on the specified path, update header

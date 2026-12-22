@@ -40,6 +40,7 @@ struct quic_packet {
 
 struct quic_packet_sent {
 	struct list_head list; /* Link in sent packet list for ACK tracking */
+	struct list_head space_list;
 	u64 sent_time;         /* Timestamp when packet was sent */
 	s64 number;            /* Packet number */
 	u8  level;             /* Packet number space */

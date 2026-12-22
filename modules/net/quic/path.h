@@ -80,6 +80,8 @@ struct quic_path {
 	u32 dst_cookie;
 	u32 pmtu;
 	unsigned long pmtu_stamp;
+	u8 ecn_probes; /* U8_MAX after ECN validation fails */
+	u8 ecn_enabled:1;
 
 	/* Wrapped UDP socket for receiving QUIC */
 	struct quic_udp_sock *udp_sk;
@@ -93,6 +95,7 @@ struct quic_multipath {
 	struct quic_pmtu_info mtu[QUIC_PATH_SLOTS - 2];
 	struct quic_pnspace *space[QUIC_MAX_PATHS - 1];
 	struct quic_cong *cong[QUIC_MAX_PATHS - 1];
+	u64 frame_order;
 };
 
 struct quic_path_group {
@@ -128,7 +131,6 @@ struct quic_path_group {
 	seqcount_t path_seq; /* Protects path[0] and retry(_dcid) during swap */
 	u8 retry;            /* Retry used in initial packet */
 
-	u8 ecn_probes;  /* ECN probe counter */
 	u8 serv_scid:1; /* Server SCID adopted as DCID from first Initial */
 	u8 validated:1; /* Path validated with PATH_RESPONSE */
 	u8 blocked:1;   /* Blocked by anti-amplification limit */

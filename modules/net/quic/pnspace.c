@@ -17,6 +17,7 @@
 
 int quic_pnspace_init(struct quic_pnspace *space, gfp_t gfp)
 {
+	INIT_LIST_HEAD(&space->sent_list);
 	space->pn_map = bitmap_zalloc(QUIC_PN_MAP_INITIAL, gfp | __GFP_ACCOUNT);
 	if (!space->pn_map)
 		return -ENOMEM;

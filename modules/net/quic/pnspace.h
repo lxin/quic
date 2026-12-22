@@ -86,6 +86,7 @@ struct quic_pnspace {
 
 	u32 max_time_limit; /* Time threshold to trigger pn_map advance */
 	u32 inflight;       /* Ack-eliciting bytes in flight */
+	struct list_head sent_list;
 };
 
 static inline void

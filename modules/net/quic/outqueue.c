@@ -20,6 +20,9 @@ static bool quic_outq_limit_check(struct sock *sk, struct quic_frame *frame)
 	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_packet *packet = quic_packet(sk);
 	struct quic_outqueue *outq = quic_outq(sk);
+	u8 path_id = quic_path_id(frame->path);
+	struct quic_pnspace *space;
+	struct quic_cong *cong;
 	u32 len;
 
 	/* If in single-packet mode, allow only one packet to transmit. */
@@ -36,7 +39,9 @@ static bool quic_outq_limit_check(struct sock *sk, struct quic_frame *frame)
 	/* Enforce congestion control for ack-eliciting frames except PING. */
 	if (!outq->single && quic_frame_ack_eliciting(frame->type) &&
 	    !quic_frame_ping(frame->type)) {
-		if (outq->inflight + len > outq->window)
+		cong = quic_cong(sk, path_id);
+		space = quic_pnspace(sk, packet->level, path_id);
+		if (quic_path_inflight(sk, space) + len > cong->window)
 			return true;
 	}
 
@@ -555,7 +560,7 @@ void quic_outq_ctrl_tail(struct sock *sk, struct quic_frame *frame, bool cork,
 }
 
 /* Inserts a frame into transmitted_list in order by level and number (first
- * packet number used).
+ * transmission).
  */
 void quic_outq_transmitted_tail(struct sock *sk, struct quic_frame *frame)
 {
@@ -566,8 +571,8 @@ void quic_outq_transmitted_tail(struct sock *sk, struct quic_frame *frame)
 	/* Insert frame in priority order:
 	 *
 	 *   Initial (level == 1) > Handshake (level == 2) > Application
-	 *   (level == 0); At same level: first packet number used less >
-	 *   first packet number used greater.
+	 *   (level == 0); At same level: first transmission less >
+	 *   first transmission greater.
 	 */
 	f_prio = quic_level_prio(frame->level);
 	list_for_each_entry_reverse(pos, head, list) {
@@ -594,8 +599,10 @@ void quic_outq_packet_sent_tail(struct sock *sk, struct quic_packet_sent *sent)
 {
 	struct list_head *head = &quic_outq(sk)->packet_sent_list;
 	struct quic_packet_sent *pos;
+	struct quic_pnspace *space;
 	u8 s_prio, p_prio;
 
+	space = quic_pnspace(sk, sent->level, sent->path_id);
 	/* Insert sent packet in priority order:
 	 *
 	 *   Initial (level == 1) > Handshake (level == 2) > Application
@@ -615,6 +622,7 @@ void quic_outq_packet_sent_tail(struct sock *sk, struct quic_packet_sent *sent)
 		}
 	}
 	list_add_tail(&sent->list, head);
+	list_add_tail(&sent->space_list, &space->sent_list);
 }
 
 /* Transmit a probe packet (PING frame with padding) to assist with PLPMTUD. */
@@ -815,27 +823,27 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level, u8 path_id,
 	struct quic_cong *cong = quic_cong(sk, path_id);
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_packet_sent *sent, *prev;
+	u32 window = cong->window;
 	struct list_head *head;
 	u32 acked = 0;
 	int i;
 
 	/* Confirm a PLPMTUD probe per range. */
-	for (i = 0; i < nr; i++)
-		quic_outq_path_confirm(sk, level, ranges[i].largest,
-				       ranges[i].smallest, gfp);
+	if (!path_id) {
+		for (i = 0; i < nr; i++)
+			quic_outq_path_confirm(sk, level, ranges[i].largest,
+					       ranges[i].smallest, gfp);
+	}
 
-	head = &outq->packet_sent_list;
+	head = &space->sent_list;
 
 	/* Skip the descending scan if the largest ACKed is below the smallest
 	 * outstanding packet at this level (the first same-level list entry).
 	 */
-	list_for_each_entry(sent, head, list) {
-		if (sent->level == level) {
-			if (ranges[0].largest < sent->number)
-				return;
-			break;
-		}
-		if (level && !sent->level)
+	if (!list_empty(head)) {
+		sent = list_first_entry(head, struct quic_packet_sent,
+					space_list);
+		if (ranges[0].largest < sent->number)
 			return;
 	}
 
@@ -843,9 +851,7 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level, u8 path_id,
 	 * through the ranges instead of rescanning per range.
 	 */
 	i = 0;
-	list_for_each_entry_safe_reverse(sent, prev, head, list) {
-		if (level != sent->level)
-			continue;
+	list_for_each_entry_safe_reverse(sent, prev, head, space_list) {
 		while (i < nr && sent->number < ranges[i].smallest)
 			i++; /* skip ranges above this packet */
 		if (i == nr)
@@ -866,10 +872,7 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level, u8 path_id,
 		 * codepoint are eventually deemed lost, indicating that ECN
 		 * validation has failed.
 		 */
-		if (sent->ecn) {
-			INET_ECN_xmit(sk);
-			quic_pnspace_inc_ecn_acked(space, sent->ecn);
-		}
+		quic_pnspace_inc_ecn_acked(space, sent->ecn);
 
 		if (largest_time && !*largest_time)
 			*largest_time = sent->sent_time;
@@ -879,24 +882,27 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level, u8 path_id,
 			quic_cong_rtt_update(cong, sent->sent_time, ack_delay);
 			quic_outq_sync_timeouts(sk, cong->pto, level, space);
 		}
-		/* Call cong.on_packet_acked() and sync send window. */
+		/* Call cong.on_packet_acked(). */
 		quic_cong_on_packet_acked(cong, sent->sent_time, sent->len,
 					  sent->number);
-		quic_outq_sync_window(sk, cong->window);
 
 		/* Mark the previous packet as a gap boundary if it is from the
 		 * same level. This prevents persistent congestion detection
 		 * from spanning an ACKed packet.
 		 */
-		if (!list_is_first(&sent->list, head) && prev->level == level)
+		if (!list_is_first(&sent->space_list, head))
 			prev->gap = 1;
 
 		acked += sent->len;
 		list_del(&sent->list);
+		list_del(&sent->space_list);
 		kfree(sent);
 	}
 	if (!acked)
 		return;
+
+	if (window != cong->window)
+		quic_outq_sync_window(sk);
 
 	/* Reset pto_count unless the client is unsure if the server has
 	 * validated the client's address.
@@ -924,6 +930,7 @@ static void quic_outq_psent_list_purge(struct sock *sk, u8 level, gfp_t gfp)
 		quic_outq_psent_sack_frames(sk, sent, gfp);
 
 		list_del(&sent->list);
+		list_del(&sent->space_list);
 		kfree(sent);
 	}
 }
@@ -1013,9 +1020,9 @@ void quic_outq_space_discard(struct sock *sk, u8 level, gfp_t gfp)
 
 /* rfc9002#section-a.8: GetLossTimeAndSpace()
  *
- * Find the earliest loss detection timer among the three packet number spaces:
+ * Find the earliest loss detection timer among the packet number spaces:
  * Initial, Handshake, and Application. Return the earliest loss time and
- * update the level to indicate which packet number space it belongs to.
+ * update the level and path ID to indicate its packet number space.
  */
 static u64 quic_outq_get_loss_time(struct sock *sk, u8 *level, u8 *path_id)
 {
@@ -1166,22 +1173,23 @@ out:
 /* Syncs the congestion window with the socket send buffer size.  Called after
  * congestion control updates the window.
  */
-void quic_outq_sync_window(struct sock *sk, u32 window)
+void quic_outq_sync_window(struct sock *sk)
 {
 	struct quic_outqueue *outq = quic_outq(sk);
+	u32 window = quic_outq_window(sk);
 	int sndbuf;
 
 	if (outq->window == window)
 		return;
 	outq->window = window;
 
-	if (sk->sk_userlocks & SOCK_SNDBUF_LOCK)
+	if (!window || (sk->sk_userlocks & SOCK_SNDBUF_LOCK))
 		return;
 
 	/* Dynamically adjust sk_sndbuf based on the congestion window,
 	 * but enforce the system-wide limit from sysctl_quic_wmem[2].
 	 */
-	sndbuf = min_t(int, window * 4, READ_ONCE(sysctl_quic_wmem[2]));
+	sndbuf = min_t(u64, (u64)window * 4, READ_ONCE(sysctl_quic_wmem[2]));
 	WRITE_ONCE(sk->sk_sndbuf, sndbuf);
 	if (sk_stream_wspace(sk) > 0)
 		sk->sk_write_space(sk); /* Wake blocked senders */
@@ -1287,13 +1295,14 @@ static void quic_outq_psent_retransmit_frames(struct sock *sk,
 bool quic_outq_retransmit_mark(struct sock *sk, u8 level, u8 path_id)
 {
 	struct quic_pnspace *space = quic_pnspace(sk, level, path_id);
+	s64 probe = path_id ? 0 : quic_paths(sk)->pl.number;
 	struct quic_cong *cong = quic_cong(sk, path_id);
 	struct quic_outqueue *outq = quic_outq(sk);
-	s64 probe = quic_paths(sk)->pl.number;
 	struct quic_packet_sent *sent, *next;
 	s64 max = space->max_pn_acked_seen;
 	struct quic_frame *last[2] = {};
 	u64 delay = cong->loss_delay;
+	u32 window = cong->window;
 	bool lost = false;
 
 	space->loss_time = 0;
@@ -1303,12 +1312,7 @@ bool quic_outq_retransmit_mark(struct sock *sk, u8 level, u8 path_id)
 	cong->pc_start_time = 0;
 	cong->pc_detected = 0;
 
-	list_for_each_entry_safe(sent, next, &outq->packet_sent_list, list) {
-		if (level && !sent->level)
-			break;
-		if (level != sent->level)
-			continue;
-
+	list_for_each_entry_safe(sent, next, &space->sent_list, space_list) {
 		/* rfc9002#section-6.1:
 		 *
 		 * A packet is declared lost if it meets all of the following
@@ -1340,20 +1344,21 @@ bool quic_outq_retransmit_mark(struct sock *sk, u8 level, u8 path_id)
 		/* Call cong.on_packet_lost() and sync send window, except for
 		 * a lost PMTU probe (rfc9000#section-14.4).
 		 */
-		if (sent->level || !probe || sent->number != probe) {
+		if (sent->level || !probe || sent->number != probe)
 			quic_cong_on_packet_lost(cong, sent->sent_time,
 						 sent->len, sent->number);
-			quic_outq_sync_window(sk, cong->window);
-		}
 
 		/* Reset persistent congestion tracking at ACKed packet gaps. */
 		if (sent->gap)
 			cong->pc_start_time = 0;
 
 		list_del(&sent->list);
+		list_del(&sent->space_list);
 		kfree(sent);
 		lost = true;
 	}
+	if (window != cong->window)
+		quic_outq_sync_window(sk);
 	return lost;
 }
 
@@ -1369,18 +1374,14 @@ void quic_outq_retransmit_all(struct sock *sk, u8 level)
 
 	space->loss_time = 0;
 
-	list_for_each_entry_safe(sent, next, &outq->packet_sent_list, list) {
-		if (level && !sent->level)
-			break;
-		if (level != sent->level)
-			continue;
-
+	list_for_each_entry_safe(sent, next, &space->sent_list, space_list) {
 		outq->inflight -= sent->len;
 		space->inflight -= sent->len;
 		/* Move frames from the packet back to the send queue. */
 		quic_outq_psent_retransmit_frames(sk, sent, last);
 
 		list_del(&sent->list);
+		list_del(&sent->space_list);
 		kfree(sent);
 	}
 }
@@ -1403,7 +1404,9 @@ void quic_outq_retransmit_list(struct sock *sk, struct list_head *head)
 		list_del_init(&frame->list);
 		if (frame->number < 0) {
 			outq->unsent_bytes -= frame->bytes;
-			frame->number = space->next_pn;
+			frame->number = quic_mp_frame_order(quic_paths(sk),
+							    frame->level,
+							    space->next_pn);
 		}
 		if (!quic_frame_retransmittable(frame->type)) {
 			len += quic_frame_size(frame);
@@ -1488,7 +1491,8 @@ void quic_outq_transmit_pto(struct sock *sk)
 		info.level = level;
 		info.size = QUIC_MIN_UDP_PAYLOAD;
 	}
-	quic_outq_transmit_frame(sk, QUIC_FRAME_PING, &info, 0, false, gfp);
+	quic_outq_transmit_frame(sk, QUIC_FRAME_PING, &info,
+				 quic_slot_id(path_id), false, gfp);
 
 out:
 	if (level == QUIC_CRYPTO_APP) {
@@ -1507,14 +1511,16 @@ out:
  * late ACK of a probe cannot enable ECN again; otherwise, e.g. on a new path,
  * restart the probes.
  */
-void quic_outq_reset_ecn(struct sock *sk, bool fail)
+void quic_outq_reset_ecn(struct sock *sk, u8 path_id, bool fail)
 {
+	struct quic_pnspace *space = quic_pnspace(sk, QUIC_CRYPTO_APP, path_id);
+	struct quic_path *path = quic_path(quic_paths(sk), path_id);
 	struct quic_packet_sent *sent;
 
-	list_for_each_entry(sent, &quic_outq(sk)->packet_sent_list, list)
+	list_for_each_entry(sent, &space->sent_list, space_list)
 		sent->ecn = 0;
-	quic_paths(sk)->ecn_probes = fail ? U8_MAX : 0;
-	INET_ECN_dontxmit(sk);
+	path->ecn_probes = fail ? U8_MAX : 0;
+	path->ecn_enabled = 0;
 }
 
 /* Initiate probing of an alternative QUIC path to support path migration. */
@@ -1553,7 +1559,7 @@ int quic_outq_probe_path_alt(struct sock *sk, bool cork, gfp_t gfp)
 	/* Reset ECN state when switching/probing a new path to avoid cross-path
 	 * mixing.
 	 */
-	quic_outq_reset_ecn(sk, false);
+	quic_outq_reset_ecn(sk, 0, false);
 	/* Send PATH_CHALLENGE frame on the new path and reset path timer. */
 	quic_outq_transmit_frame(sk, QUIC_FRAME_PATH_CHALLENGE, NULL, 1, cork,
 				 gfp);
@@ -1792,4 +1798,20 @@ void quic_outq_send_acks(struct sock *sk, u8 level, gfp_t gfp)
 			continue;
 		space->need_sack = 0;
 	}
+}
+
+u32 quic_outq_window(struct sock *sk)
+{
+	struct quic_path_group *paths = quic_paths(sk);
+	u64 total = quic_cong(sk, 0)->window;
+	struct quic_multipath *mp;
+	u32 i;
+
+	mp = quic_multipath(paths);
+	if (!mp)
+		return total;
+	for (i = 0; i < ARRAY_SIZE(mp->cong); i++)
+		if (mp->cong[i])
+			total += mp->cong[i]->window;
+	return min_t(u64, total, U32_MAX);
 }

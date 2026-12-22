@@ -47,3 +47,12 @@ int quic_mp_parse_cid_path(struct quic_frame *frame, u8 **p, u32 *len,
 
 int quic_mp_prepare_path(struct sock *sk, u8 path_id);
 void quic_mp_free(struct sock *sk);
+
+/* Path-local packet numbers cannot order a shared application queue. */
+static inline s64 quic_mp_frame_order(struct quic_path_group *paths, u8 level,
+				      s64 pn)
+{
+	if (level || !paths->multipath_enabled)
+		return pn;
+	return quic_multipath(paths)->frame_order++;
+}

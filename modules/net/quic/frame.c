@@ -1367,7 +1367,8 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 	 * Snapshot whether the sender was cwnd-limited before processing this
 	 * ACK batch. One MSS of slack matches the send-path blocking check.
 	 */
-	cong->window_limited = outq->inflight + cong->mss > outq->window;
+	cong->window_limited = quic_path_inflight(sk, space) + cong->mss >
+			       cong->window;
 
 	/* ACK all parsed ranges in one pass. */
 	quic_outq_transmitted_sack(sk, level, path_id, ranges, nr, delay, &time,
@@ -1383,7 +1384,7 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 		 */
 		if (space->max_pn_acked_seen > max_pn_acked &&
 		    quic_pnspace_has_ecn_acked(space))
-			quic_outq_reset_ecn(sk, true);
+			quic_outq_reset_ecn(sk, path_id, true);
 		goto out;
 	}
 
@@ -1394,14 +1395,17 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 	 * processing an ACK frame that does not increase the largest
 	 * acknowledged packet number.
 	 */
-	if (space->max_pn_acked_seen > max_pn_acked &&
-	    !quic_pnspace_validate_ecn(space, ecn_count)) {
-		quic_outq_reset_ecn(sk, true);
-		goto out;
+	if (space->max_pn_acked_seen > max_pn_acked) {
+		if (!quic_pnspace_validate_ecn(space, ecn_count)) {
+			quic_outq_reset_ecn(sk, path_id, true);
+			goto out;
+		}
+		if (quic_pnspace_has_ecn_acked(space))
+			quic_path(quic_paths(sk), path_id)->ecn_enabled = 1;
 	}
 	if (quic_pnspace_set_ecn_peer(space, ecn_count)) {
 		quic_cong_on_process_ecn(cong, time);
-		quic_outq_sync_window(sk, cong->window);
+		quic_outq_sync_window(sk);
 	}
 out:
 	return (int)(frame->len - len);

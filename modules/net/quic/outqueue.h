@@ -119,7 +119,7 @@ void quic_outq_update_loss_timer(struct sock *sk);
 
 struct quic_frame *quic_outq_control_find(struct sock *sk, u16 type, u8 path);
 void quic_outq_space_discard(struct sock *sk, u8 level, gfp_t gfp);
-void quic_outq_reset_ecn(struct sock *sk, bool fail);
+void quic_outq_reset_ecn(struct sock *sk, u8 path_id, bool fail);
 
 void quic_outq_list_purge(struct sock *sk, struct list_head *head,
 			  struct quic_stream *stream);
@@ -129,12 +129,14 @@ void quic_outq_transmit_app_close(struct sock *sk);
 
 void quic_outq_get_param(struct sock *sk, struct quic_transport_param *p);
 void quic_outq_set_param(struct sock *sk, struct quic_transport_param *p);
-void quic_outq_sync_window(struct sock *sk, u32 window);
+void quic_outq_sync_window(struct sock *sk);
 void quic_outq_init(struct sock *sk);
 void quic_outq_free(struct sock *sk);
 
 int quic_outq_flow_control(struct sock *sk, struct quic_stream *stream,
 			   u32 bytes, bool sndblock, gfp_t gfp);
 u64 quic_outq_wspace(struct sock *sk, struct quic_stream *stream);
+
+u32 quic_outq_window(struct sock *sk);
 
 void quic_outq_send_acks(struct sock *sk, u8 level, gfp_t gfp);

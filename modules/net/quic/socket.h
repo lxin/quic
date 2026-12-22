@@ -205,6 +205,20 @@ static inline struct quic_outqueue *quic_outq(const struct sock *sk)
 	return &quic_sk(sk)->outq;
 }
 
+static inline u64 quic_path_inflight(const struct sock *sk,
+				     const struct quic_pnspace *space)
+{
+	if (!quic_paths(sk)->multipath_enabled)
+		return quic_outq(sk)->inflight;
+	if (space->path_id)
+		return space->inflight;
+
+	/* Path 0 shares one congestion window across all PN spaces. */
+	return (u64)quic_pnspace(sk, QUIC_CRYPTO_INITIAL, 0)->inflight +
+	       quic_pnspace(sk, QUIC_CRYPTO_HANDSHAKE, 0)->inflight +
+	       quic_pnspace(sk, QUIC_CRYPTO_APP, 0)->inflight;
+}
+
 static inline struct quic_inqueue *quic_inq(const struct sock *sk)
 {
 	return &quic_sk(sk)->inq;
