@@ -63,3 +63,22 @@ static inline bool quic_mp_cid_allowed(struct sock *sk, u8 id)
 
 	return !id || quic_mp_allowed(paths, id);
 }
+
+u64 quic_mp_key_update_delay(struct sock *sk);
+void quic_mp_key_update_start(struct sock *sk);
+bool quic_mp_key_update_ready(struct sock *sk);
+
+static inline void quic_mp_key_update_ack(struct sock *sk,
+					  struct quic_frame *frame,
+					  u8 id, s64 largest)
+{
+	struct quic_multipath *mp = quic_multipath(quic_paths(sk));
+	struct quic_skb_cb *cb = QUIC_SKB_CB(frame->skb);
+
+	if (mp->key_update_at != U64_MAX || largest < mp->key_update_pn[id] ||
+	    cb->key_phase != quic_crypto(sk, QUIC_CRYPTO_APP)->key_phase)
+		return;
+
+	/* Start the wait once, on the first ACK of the new phase. */
+	mp->key_update_at = quic_ktime_get_us() + quic_mp_key_update_delay(sk);
+}

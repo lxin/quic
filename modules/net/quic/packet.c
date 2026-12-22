@@ -2342,6 +2342,7 @@ static int quic_packet_app_process(struct sock *sk, struct sk_buff *skb,
 		goto err;
 	}
 	if (cb->key_update) {
+		quic_mp_key_update_start(sk);
 		/* Notify application of the key update with new key phase. */
 		key_phase = cb->key_phase;
 		quic_inq_event_recv(sk, QUIC_EVENT_KEY_UPDATE, &key_phase,
@@ -2456,6 +2457,8 @@ static void quic_packet_key_update(struct sock *sk)
 		return;
 	if (likely(!quic_crypto_near_txlimit(crypto)))
 		return;
+	if (!quic_mp_key_update_ready(sk))
+		return;
 	/* Cannot re-install key while async crypto is in progress. */
 	if (atomic_read(&crypto->async_pending[!phase]))
 		return;
@@ -2466,6 +2469,7 @@ static void quic_packet_key_update(struct sock *sk)
 	crypto->key_pending = 1;
 	crypto->key_derived = 0;
 	crypto->key_phase = phase;
+	quic_mp_key_update_start(sk);
 
 	/* Notify application of the stack-initiated key phase change. */
 	quic_inq_event_recv(sk, QUIC_EVENT_KEY_UPDATE, &phase, sizeof(phase),
@@ -3190,7 +3194,8 @@ static void quic_packet_key_update_schedule(struct sock *sk)
 
 	if (likely(!quic_crypto_near_txlimit(crypto)))
 		return;
-	if (crypto->key_pending) /* The previous update is not done yet. */
+	if (!quic_mp_key_update_ready(sk) ||
+	    crypto->key_pending) /* The previous update is not done yet. */
 		return;
 	sock_hold(sk);
 	if (!queue_work(quic_wq, quic_work(sk)))

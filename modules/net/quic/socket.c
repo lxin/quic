@@ -2260,7 +2260,7 @@ static int quic_sock_key_update(struct sock *sk, void *kopt, u32 optlen)
 	if (!quic_is_established(sk))
 		return -EPIPE;
 	/* rfc9001#section-6.1: no key update before handshake confirmation. */
-	if (!quic_is_confirmed(sk))
+	if (!quic_is_confirmed(sk) || !quic_mp_key_update_ready(sk))
 		return -EAGAIN;
 	/* A key update cannot complete with 1-RTT encryption disabled. */
 	if (!quic_packet(sk)->taglen)
@@ -2277,6 +2277,7 @@ static int quic_sock_key_update(struct sock *sk, void *kopt, u32 optlen)
 	crypto->key_pending = 1;
 	crypto->key_derived = 0;
 	crypto->key_phase = !crypto->key_phase;
+	quic_mp_key_update_start(sk);
 	return 0;
 }
 

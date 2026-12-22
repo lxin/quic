@@ -1379,6 +1379,8 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 	quic_outq_transmitted_sack(sk, level, path_id, ranges, nr, delay, &time,
 				   gfp);
 	quic_pnspace_set_max_pn_acked_seen(space, ranges[0].largest);
+	if (level == QUIC_CRYPTO_APP && quic_paths(sk)->multipath_enabled)
+		quic_mp_key_update_ack(sk, frame, path_id, ranges[0].largest);
 
 	if (!time) /* No RTT/ECN processing if nothing was acked. */
 		goto out;

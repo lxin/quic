@@ -110,3 +110,61 @@ void quic_mp_free(struct sock *sk)
 		kfree(space);
 	}
 }
+
+/* RFC 10069, 2.5: all paths share a key phase. */
+u64 quic_mp_key_update_delay(struct sock *sk)
+{
+	struct quic_path_group *paths = quic_paths(sk);
+	u32 pto = 0;
+	u8 id;
+
+	quic_for_each_path(paths, id, 0) {
+		if (!quic_pnspace(sk, QUIC_CRYPTO_APP, id))
+			continue;
+		pto = max(pto, quic_cong(sk, id)->pto);
+	}
+	return 3ULL * ((u64)pto + quic_outq(sk)->max_ack_delay);
+}
+
+void quic_mp_key_update_start(struct sock *sk)
+{
+	struct quic_path_group *paths = quic_paths(sk);
+	struct quic_crypto *crypto;
+	struct quic_pnspace *space;
+	struct quic_multipath *mp;
+	u8 id;
+
+	if (!paths->multipath_enabled)
+		return;
+
+	mp = quic_multipath(paths);
+	/* Record the first new-phase PN separately for each path. */
+	quic_for_each_path(paths, id, 0) {
+		space = quic_pnspace(sk, QUIC_CRYPTO_APP, id);
+		mp->key_update_pn[id] = space ? space->next_pn : 0;
+	}
+	mp->key_update_at = U64_MAX;
+	crypto = quic_crypto(sk, QUIC_CRYPTO_APP);
+	crypto->key_update_time = quic_mp_key_update_delay(sk);
+}
+
+bool quic_mp_key_update_ready(struct sock *sk)
+{
+	struct quic_path_group *paths = quic_paths(sk);
+	struct quic_crypto *crypto;
+	struct quic_multipath *mp;
+
+	if (!paths->multipath_enabled)
+		return true;
+
+	mp = quic_multipath(paths);
+	if (!mp->key_update_at)
+		return true;
+	if (quic_ktime_get_us() < mp->key_update_at)
+		return false;
+	/* The confirming ACK may have been the last packet received. */
+	crypto = quic_crypto(sk, QUIC_CRYPTO_APP);
+	crypto->key_pending = 0;
+	crypto->key_update_send_time = 0;
+	return true;
+}

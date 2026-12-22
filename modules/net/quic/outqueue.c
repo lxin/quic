@@ -799,7 +799,8 @@ static void quic_outq_sync_timeouts(struct sock *sk, u32 pto, u8 level,
 	struct quic_inqueue *inq = quic_inq(sk);
 
 	space->max_time_limit = pto * 2;
-	quic_crypto(sk, level)->key_update_time = pto * 2;
+	if (level != QUIC_CRYPTO_APP || !quic_paths(sk)->multipath_enabled)
+		quic_crypto(sk, level)->key_update_time = pto * 2;
 
 	if (!inq->timeout)
 		return;
@@ -1821,6 +1822,16 @@ void quic_outq_send_acks(struct sock *sk, u8 level, gfp_t gfp)
 		if (quic_outq_transmit_frame(sk, type, &info, slot, true, gfp))
 			continue;
 		space->need_sack = 0;
+
+		/* Elicit key phase confirmation on ACK-only connections. */
+		if (type == QUIC_FRAME_PATH_ACK && !quic_outq(sk)->inflight &&
+		    quic_multipath(quic_paths(sk))->key_update_at == U64_MAX &&
+		    !quic_outq_control_find(sk, QUIC_FRAME_PING, slot)) {
+			struct quic_probeinfo probe = {};
+
+			quic_outq_transmit_frame(sk, QUIC_FRAME_PING, &probe,
+						 slot, true, gfp);
+		}
 	}
 }
 

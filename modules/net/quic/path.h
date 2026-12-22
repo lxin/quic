@@ -97,6 +97,8 @@ struct quic_multipath {
 	struct quic_pnspace *space[QUIC_MAX_PATHS - 1];
 	struct quic_cong *cong[QUIC_MAX_PATHS - 1];
 	u64 frame_order;
+	s64 key_update_pn[QUIC_MAX_PATHS]; /* First PN in the new phase */
+	u64 key_update_at; /* Earliest next update, U64_MAX until confirmed */
 };
 
 struct quic_path_group {
