@@ -134,3 +134,5 @@ void quic_mp_recv_response(struct sock *sk, u8 slot, const u8 *entropy);
 bool quic_mp_retransmit_probe(struct sock *sk, gfp_t gfp);
 
 void quic_mp_rebind(struct sock *sk, struct sk_buff *skb, gfp_t gfp);
+
+extern const struct quic_frame_ops quic_frame_mp_ops;

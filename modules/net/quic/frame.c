@@ -2898,6 +2898,8 @@ static const struct quic_frame_ops *quic_frame_ops_get(u64 type)
 		return &quic_frame_ops[QUIC_FRAME_NEW_CONNECTION_ID];
 	if (type == QUIC_FRAME_PATH_RETIRE_CONNECTION_ID)
 		return &quic_frame_ops[QUIC_FRAME_RETIRE_CONNECTION_ID];
+	if (type >= QUIC_FRAME_PATH_ABANDON && type <= QUIC_FRAME_MAX)
+		return &quic_frame_mp_ops;
 	return NULL;
 }
 

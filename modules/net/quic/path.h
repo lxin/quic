@@ -83,6 +83,7 @@ struct quic_path {
 	u32 pmtu;
 	unsigned long pmtu_stamp;
 	u64 expires; /* Validation or draining deadline in microseconds */
+	u64 peer_status_seq;
 	u32 retire_prior_to; /* Destination CID retirement floor */
 	u32 ampl_sndlen;
 	u32 ampl_rcvlen;
@@ -95,6 +96,8 @@ struct quic_path {
 	u8 validated:1;
 	u8 used:1;
 	u8 abandoned:1;
+	u8 peer_backup:1;
+	u8 peer_status_seen:1;
 
 	/* Wrapped UDP socket for receiving QUIC */
 	struct quic_udp_sock *udp_sk;
@@ -109,6 +112,7 @@ struct quic_multipath {
 	struct quic_pnspace *space[QUIC_MAX_PATHS - 1];
 	struct quic_cong *cong[QUIC_MAX_PATHS - 1];
 	union quic_addr previous[QUIC_MAX_PATHS - 1];
+	u64 abandon_error[QUIC_MAX_PATHS];
 	u64 frame_order;
 	s64 key_update_pn[QUIC_MAX_PATHS]; /* First PN in the new phase */
 	u64 key_update_at; /* Earliest next update, U64_MAX until confirmed */
@@ -156,10 +160,15 @@ struct quic_path_group {
 	u8 disable_daddr_alt:1; /* Local disable_active_migration parameter */
 	u8 pref_addr:1; /* Preferred address offered (rfc9000#section-18.2) */
 	u8 alt_state;   /* Connection migration state (see above) */
+	u8 pending_cids;
+	u8 pending_abandon;
 
 	u8 multipath_enabled:1; /* RFC 10069 negotiated */
 	u32 max_path_id;
 	u32 local_max_path_id;
+	u32 remote_max_path_id;
+	u32 remote_initial_max_path_id;
+	u64 cid_retry;  /* Deadline for retrying CID allocation */
 };
 
 struct quic_path_response {
