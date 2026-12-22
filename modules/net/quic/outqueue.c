@@ -1501,11 +1501,13 @@ int quic_outq_probe_path_alt(struct sock *sk, bool cork, gfp_t gfp)
 {
 	struct quic_conn_id_set *id_set = quic_dest(sk);
 	struct quic_path_group *paths = quic_paths(sk);
-	u64 number, timeout;
+	u64 timeout;
 	int err;
 
 	/* Try to select an alternate connection ID for the new path. */
 	if (!quic_conn_id_select_alt(id_set, false)) {
+		struct quic_pathinfo info = {};
+
 		/* If a probe is already pending, we cannot proceed. */
 		if (quic_path_alt_state(paths, QUIC_PATH_ALT_PENDING))
 			return -EINVAL;
@@ -1513,10 +1515,10 @@ int quic_outq_probe_path_alt(struct sock *sk, bool cork, gfp_t gfp)
 		/* No alternate ID available; retire the old connection ID and
 		 * request a new connection ID to prepare for migration.
 		 */
-		number = quic_conn_id_first_number(id_set);
+		info.value = quic_conn_id_first_number(id_set, 0);
 		err = quic_outq_transmit_frame(sk,
 					       QUIC_FRAME_RETIRE_CONNECTION_ID,
-					       &number, 0, cork, gfp);
+					       &info, 0, cork, gfp);
 		if (err)
 			return err;
 
@@ -1616,18 +1618,20 @@ int quic_outq_transmit_reset_stream(struct sock *sk, struct quic_stream *stream,
  * still on the list, so an out-of-order retirement still issues replacements.
  */
 int quic_outq_transmit_new_conn_id(struct sock *sk, u64 prior, u8 path,
-				   bool cork, gfp_t gfp)
+				   u8 path_id, bool cork, gfp_t gfp)
 {
+	struct quic_pathinfo info = { .path_id = path_id };
 	struct quic_conn_id_set *id_set = quic_source(sk);
-	u64 max, seqno;
+	u64 max, seqno, next;
 	int err;
 
+	next = quic_conn_id_next_number(id_set, path_id);
 	max = id_set->max_count + prior +
 	      quic_conn_id_dead_count(id_set, prior);
-	for (seqno = quic_conn_id_last_number(id_set) + 1; seqno < max;
-	     seqno++) {
+	info.value = prior;
+	for (seqno = next; seqno < max; seqno++) {
 		err = quic_outq_transmit_frame(sk, QUIC_FRAME_NEW_CONNECTION_ID,
-					       &prior, path, true, gfp);
+					       &info, path, true, gfp);
 		if (err)
 			return err;
 	}
@@ -1642,17 +1646,19 @@ int quic_outq_transmit_new_conn_id(struct sock *sk, u64 prior, u8 path,
  * from the first known ID up to the specified prior sequence number.
  */
 int quic_outq_transmit_retire_conn_id(struct sock *sk, u64 prior, u8 path,
-				      bool cork, gfp_t gfp)
+				      u8 path_id, bool cork, gfp_t gfp)
 {
+	struct quic_pathinfo info = { .path_id = path_id };
 	struct quic_conn_id_set *id_set = quic_dest(sk);
-	u64 seqno;
+	u64 seqno, first;
 	int err;
 
-	for (seqno = quic_conn_id_first_number(id_set); seqno < prior;
-	     seqno++) {
+	first = quic_conn_id_first_number(id_set, 0);
+	for (seqno = first; seqno < prior; seqno++) {
+		info.value = seqno;
 		err = quic_outq_transmit_frame(sk,
 					       QUIC_FRAME_RETIRE_CONNECTION_ID,
-					       &seqno, path, true, gfp);
+					       &info, path, true, gfp);
 		if (err)
 			return err;
 	}

@@ -484,14 +484,15 @@ quic_frame_retire_conn_id_create(struct sock *sk, void *data, u16 type,
 {
 	struct quic_conn_id_set *id_set = quic_dest(sk);
 	struct quic_connection_id_info info = {};
+	struct quic_pathinfo *cid = data;
 	u8 *p, buf[QUIC_FRAME_BUF_SMALL];
 	struct quic_conn_id *active;
+	u8 path_id = cid->path_id;
 	struct quic_frame *frame;
-	u64 *seqno = data; /* Sequence number to retire. */
 	u32 frame_len;
 
 	p = quic_put_var(buf, type);
-	p = quic_put_var(p, *seqno);
+	p = quic_put_var(p, cid->value);
 	frame_len = (u32)(p - buf);
 
 	frame = quic_frame_alloc(frame_len, NULL, gfp);
@@ -499,12 +500,12 @@ quic_frame_retire_conn_id_create(struct sock *sk, void *data, u16 type,
 		return ERR_PTR(-ENOMEM);
 	quic_put_data(frame->data, buf, frame_len);
 	/* Remove the specified connection ID from the destination CID set. */
-	quic_conn_id_retire(id_set, *seqno);
+	quic_conn_id_retire(id_set, path_id, cid->value);
 	quic_outq(sk)->retire_count++;
 
 	/* Notify the QUIC stack that a CID has been retired. */
 	info.dest = 1;
-	info.prior_to = quic_conn_id_first_number(id_set);
+	info.prior_to = quic_conn_id_first_number(id_set, path_id);
 	active = quic_conn_id_active(id_set);
 	info.active = quic_conn_id_number(active);
 	quic_inq_event_recv(sk, QUIC_EVENT_CONNECTION_ID, &info, sizeof(info),
@@ -535,17 +536,19 @@ quic_frame_new_conn_id_create(struct sock *sk, void *data, u16 type, gfp_t gfp)
 	u8 *p, buf[QUIC_FRAME_BUF_LARGE], token[QUIC_CONN_ID_TOKEN_LEN];
 	struct quic_conn_id_set *id_set = quic_source(sk);
 	u32 frame_len, tlen = QUIC_CONN_ID_TOKEN_LEN;
+	struct quic_pathinfo *cid = data;
 	struct quic_conn_id scid = {};
-	u64 seqno, *prior = data; /* Retire Prior To. */
+	u8 path_id = cid->path_id;
 	struct quic_frame *frame;
+	u64 seqno;
 	int err;
 
 	/* Compute the next sequence number for the new connection ID. */
-	seqno = quic_conn_id_last_number(id_set) + 1;
+	seqno = quic_conn_id_next_number(id_set, path_id);
 
 	p = quic_put_var(buf, type);
 	p = quic_put_var(p, seqno);
-	p = quic_put_var(p, *prior);
+	p = quic_put_var(p, cid->value);
 	/* Generate value for the new source connection ID (SCID). */
 	quic_conn_id_generate(&scid);
 	p = quic_put_int(p, scid.len, 1);
@@ -571,7 +574,7 @@ quic_frame_new_conn_id_create(struct sock *sk, void *data, u16 type, gfp_t gfp)
 	/* Register the new SCID in the connection ID set with the new sequence
 	 * number.
 	 */
-	err = quic_conn_id_add(id_set, &scid, seqno, sk, gfp);
+	err = quic_conn_id_add(id_set, &scid, seqno, sk, path_id, gfp);
 	if (err) {
 		quic_frame_put(frame);
 		return ERR_PTR(err);
@@ -1387,6 +1390,7 @@ static int quic_frame_new_conn_id_process(struct sock *sk,
 	struct quic_conn_id dcid = {};
 	u8 *p = frame->data, *token;
 	u32 len = frame->len;
+	u8 path_id = 0;
 	int err;
 
 	if (!quic_conn_id_active(id_set)->len) {
@@ -1424,11 +1428,11 @@ static int quic_frame_new_conn_id_process(struct sock *sk,
 	 * NEW_CONNECTION_ID frames cached in the list, unless the frame adds
 	 * the next CID and retires all earlier ones.
 	 */
-	last = quic_conn_id_last_number(id_set);
+	last = quic_conn_id_last_number(id_set, path_id);
 	if (prior > last && seqno != last + 1)
 		return -EINVAL;
 
-	first = quic_conn_id_first_number(id_set);
+	first = quic_conn_id_first_number(id_set, 0);
 	if (seqno < first) /* This seqno was already used, skip processing. */
 		goto out;
 	if (prior < first)
@@ -1447,7 +1451,7 @@ static int quic_frame_new_conn_id_process(struct sock *sk,
 		return -EINVAL;
 	}
 
-	err = quic_conn_id_add(id_set, &dcid, seqno, token, gfp);
+	err = quic_conn_id_add(id_set, &dcid, seqno, token, path_id, gfp);
 	if (err)
 		return err;
 
@@ -1458,7 +1462,8 @@ static int quic_frame_new_conn_id_process(struct sock *sk,
 	 * RETIRE_CONNECTION_ID frames before adding the newly provided
 	 * connection ID to the set of active connection IDs.
 	 */
-	if (prior > first && prior <= quic_conn_id_last_number(id_set)) {
+	if (prior > first &&
+	    (path_id || prior <= quic_conn_id_last_number(id_set, path_id))) {
 		/* Bound unacked RETIRE frames a flooding peer can queue. */
 		if (quic_outq(sk)->retire_count >= id_set->max_count * 2) {
 			frame->errcode =
@@ -1466,7 +1471,7 @@ static int quic_frame_new_conn_id_process(struct sock *sk,
 			return -EINVAL;
 		}
 		err = quic_outq_transmit_retire_conn_id(sk, prior, frame->path,
-							true, gfp);
+							path_id, true, gfp);
 		if (err)
 			return err;
 	}
@@ -1492,6 +1497,7 @@ static int quic_frame_retire_conn_id_process(struct sock *sk,
 	u64 seqno, last, first;
 	u32 len = frame->len;
 	u8 *p = frame->data;
+	u8 path_id = 0;
 	int err;
 
 	if (!quic_conn_id_active(id_set)->len) {
@@ -1516,8 +1522,8 @@ static int quic_frame_retire_conn_id_process(struct sock *sk,
 		frame->errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
 		return -EINVAL;
 	}
-	first = quic_conn_id_first_number(id_set);
-	last = quic_conn_id_last_number(id_set);
+	first = quic_conn_id_first_number(id_set, path_id);
+	last = quic_conn_id_last_number(id_set, path_id);
 	if (seqno > last) {
 		/* rfc9000#section-19.16:
 		 *
@@ -1530,9 +1536,9 @@ static int quic_frame_retire_conn_id_process(struct sock *sk,
 	}
 	if (seqno + 1 + id_set->max_count > U32_MAX)
 		return -EINVAL;
-	conn_id = quic_conn_id_find(id_set, seqno);
+	conn_id = quic_conn_id_find(id_set, path_id, seqno);
 	if (seqno >= first && conn_id && !quic_conn_id_dead(conn_id)) {
-		if (id_set->use_count == 1) {
+		if (id_set->use_count[path_id] == 1) {
 			/* Retiring the last active Connection ID is a
 			 * PROTOCOL_VIOLATION.
 			 */
@@ -1542,8 +1548,8 @@ static int quic_frame_retire_conn_id_process(struct sock *sk,
 		}
 
 		/* Notify application of connection IDs change. */
-		quic_conn_id_retire(id_set, seqno);
-		first = quic_conn_id_first_number(id_set);
+		quic_conn_id_retire(id_set, path_id, seqno);
+		first = quic_conn_id_first_number(id_set, path_id);
 		info.prior_to = first;
 		conn_id = quic_conn_id_active(id_set);
 		info.active = quic_conn_id_number(conn_id);
@@ -1552,7 +1558,7 @@ static int quic_frame_retire_conn_id_process(struct sock *sk,
 	}
 
 	/* Skip the issuance limit check when no replacement is needed. */
-	if (id_set->use_count >= id_set->max_count)
+	if (id_set->use_count[path_id] >= id_set->max_count)
 		goto out;
 
 	/* Bound unacked NEW_CONNECTION_ID frames a flooding peer can force. */
@@ -1567,8 +1573,8 @@ static int quic_frame_retire_conn_id_process(struct sock *sk,
 	 * ID will not be used again and requests that the peer replace it with
 	 * a new connection ID using a NEW_CONNECTION_ID frame.
 	 */
-	err = quic_outq_transmit_new_conn_id(sk, first, frame->path, true,
-					     gfp);
+	err = quic_outq_transmit_new_conn_id(sk, first, frame->path, path_id,
+					     true, gfp);
 	if (err)
 		return err;
 out:
@@ -3184,10 +3190,10 @@ int quic_frame_build_transport_params_ext(struct sock *sk,
 		/* Write preferred address parameter with an associated conn ID
 		 * and stateless reset token.
 		 */
-		scid = quic_conn_id_find(id_set, 1);
+		scid = quic_conn_id_find(id_set, 0, 1);
 		if (!scid) {
 			quic_conn_id_generate(&conn_id);
-			err = quic_conn_id_add(id_set, &conn_id, 1, sk,
+			err = quic_conn_id_add(id_set, &conn_id, 1, sk, 0,
 					       GFP_KERNEL);
 			if (err)
 				return err;
@@ -3605,7 +3611,7 @@ int quic_frame_parse_transport_params_ext(struct sock *sk,
 						     &len, sk);
 			if (err)
 				return err;
-			err = quic_conn_id_add(id_set, &conn_id, 1, token,
+			err = quic_conn_id_add(id_set, &conn_id, 1, token, 0,
 					       GFP_KERNEL);
 			if (err)
 				return err;

@@ -98,9 +98,9 @@ int quic_outq_transmit_reset_stream(struct sock *sk, struct quic_stream *stream,
 				    struct quic_errinfo *info, bool cork,
 				    gfp_t gfp);
 int quic_outq_transmit_retire_conn_id(struct sock *sk, u64 prior, u8 path,
-				      bool cork, gfp_t gfp);
+				      u8 path_id, bool cork, gfp_t gfp);
 int quic_outq_transmit_new_conn_id(struct sock *sk, u64 prior, u8 path,
-				   bool cork, gfp_t gfp);
+				   u8 path_id, bool cork, gfp_t gfp);
 int quic_outq_stream_append(struct sock *sk, struct quic_msginfo *info,
 			    bool pack);
 int quic_outq_probe_path_alt(struct sock *sk, bool cork, gfp_t gfp);

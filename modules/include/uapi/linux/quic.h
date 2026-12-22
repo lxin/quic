@@ -151,7 +151,8 @@ struct quic_errinfo {
 
 struct quic_connection_id_info {
 	__u8	dest;
-	__u8	reserved[3];
+	__u8	path_id;
+	__u8	reserved[2];
 	__u32	active;
 	__u32	prior_to;
 };

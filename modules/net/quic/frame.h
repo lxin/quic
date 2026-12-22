@@ -85,6 +85,11 @@ struct quic_probeinfo {
 	u8 level; /* Encryption level for this frame */
 };
 
+struct quic_pathinfo {
+	u64 value; /* ACK level, CID value, path limit, sequence or error */
+	u8 path_id;
+};
+
 /* Operations for creating, processing, and acknowledging QUIC frames */
 struct quic_frame_ops {
 	struct quic_frame *(*frame_create)(struct sock *sk, void *data,

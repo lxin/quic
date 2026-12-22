@@ -2019,7 +2019,7 @@ static int quic_packet_path_alt_detect(struct sock *sk, struct sk_buff *skb,
 	struct quic_conn_id_set *dest = quic_dest(sk);
 	struct quic_packet *packet = quic_packet(sk);
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
-	u64 seqno;
+	struct quic_pathinfo info = {};
 
 	cb->path = quic_path_detect_alt(paths, &packet->daddr, &packet->saddr,
 					sk, cb->number < space->max_pn_seen);
@@ -2030,8 +2030,8 @@ static int quic_packet_path_alt_detect(struct sock *sk, struct sk_buff *skb,
 	/* Send RETIRE_CONNECTION_ID frame to request a new dest connection ID
 	 * if no alternative one.
 	 */
-	seqno = quic_conn_id_first_number(dest);
-	quic_outq_transmit_frame(sk, QUIC_FRAME_RETIRE_CONNECTION_ID, &seqno, 0,
+	info.value = quic_conn_id_first_number(dest, 0);
+	quic_outq_transmit_frame(sk, QUIC_FRAME_RETIRE_CONNECTION_ID, &info, 0,
 				 false, gfp);
 	return -EAGAIN;
 }

@@ -677,13 +677,13 @@ static int quic_connect(struct sock *sk, struct sockaddr *addr, int addr_len)
 
 	/* Generate and add destination and source connection IDs. */
 	quic_conn_id_generate(&conn_id);
-	err = quic_conn_id_add(dest, &conn_id, 0, NULL, gfp);
+	err = quic_conn_id_add(dest, &conn_id, 0, NULL, 0, gfp);
 	if (err)
 		goto out;
 	/* Save original DCID for validating server's transport parameters. */
 	paths->orig_dcid = conn_id;
 	quic_conn_id_generate(&conn_id);
-	err = quic_conn_id_add(source, &conn_id, 0, sk, gfp);
+	err = quic_conn_id_add(source, &conn_id, 0, sk, 0, gfp);
 	if (err)
 		goto free;
 	active = quic_conn_id_active(dest);
@@ -1838,10 +1838,10 @@ static int quic_accept_sock_setup(struct sock *sk,
 	lock_sock_nested(sk, SINGLE_DEPTH_NESTING);
 	/* Generate and add destination and source connection IDs. */
 	quic_conn_id_generate(&conn_id);
-	err = quic_conn_id_add(quic_source(sk), &conn_id, 0, sk, gfp);
+	err = quic_conn_id_add(quic_source(sk), &conn_id, 0, sk, 0, gfp);
 	if (err)
 		goto out;
-	err = quic_conn_id_add(quic_dest(sk), &req->scid, 0, NULL, gfp);
+	err = quic_conn_id_add(quic_dest(sk), &req->scid, 0, NULL, 0, gfp);
 	if (err)
 		goto out;
 
@@ -2077,6 +2077,9 @@ static int quic_sock_set_connection_id(struct sock *sk, void *kopt, u32 len)
 
 	quic_copy_common(&info, sizeof(info), kopt, len);
 
+	if (!quic_paths(sk)->multipath_enabled)
+		info.path_id = 0;
+
 	if (info.dest) {
 		id_set = quic_dest(sk);
 		/* The alternative connection ID is reserved for the migration
@@ -2091,8 +2094,8 @@ static int quic_sock_set_connection_id(struct sock *sk, void *kopt, u32 len)
 	if (info.prior_to) {
 		/* Retire connection IDs up to (but not including) prior_to. */
 		number = info.prior_to;
-		last = quic_conn_id_last_number(id_set);
-		first = quic_conn_id_first_number(id_set);
+		last = quic_conn_id_last_number(id_set, info.path_id);
+		first = quic_conn_id_first_number(id_set, info.path_id);
 		if (number > last || number < first ||
 		    number - first > id_set->max_count ||
 		    number + id_set->max_count > U32_MAX)
@@ -2107,14 +2110,15 @@ static int quic_sock_set_connection_id(struct sock *sk, void *kopt, u32 len)
 		 */
 		if (info.active < quic_conn_id_number(active))
 			return -EINVAL;
-		if (info.active > quic_conn_id_last_number(id_set))
+		if (info.active >
+		    quic_conn_id_last_number(id_set, info.path_id))
 			return -EINVAL;
 		/* The active ID must not fall in the retirement range;
 		 * otherwise the transmit loop would free it.
 		 */
 		if (info.prior_to && info.active < info.prior_to)
 			return -EINVAL;
-		active = quic_conn_id_find(id_set, info.active);
+		active = quic_conn_id_find(id_set, info.path_id, info.active);
 		if (!active || quic_conn_id_dead(active))
 			return -EINVAL;
 		quic_conn_id_set_active(id_set, active);
@@ -2125,11 +2129,12 @@ static int quic_sock_set_connection_id(struct sock *sk, void *kopt, u32 len)
 
 	/* Retire source conn IDs via NEW_CONNECTION_ID frames. */
 	if (!info.dest)
-		return quic_outq_transmit_new_conn_id(sk, number, 0, false,
-						      gfp);
+		return quic_outq_transmit_new_conn_id(sk, number, 0,
+						      info.path_id, false, gfp);
 
 	/* Retire destination conn IDs via RETIRE_CONNECTION_ID frames. */
-	return quic_outq_transmit_retire_conn_id(sk, number, 0, false, gfp);
+	return quic_outq_transmit_retire_conn_id(sk, number, 0, info.path_id,
+						 false, gfp);
 }
 
 static int quic_sock_set_connection_close(struct sock *sk, void *kopt, u32 len)
@@ -2764,7 +2769,7 @@ done:
 out:
 	quic_crypto_discard(quic_crypto(sk, QUIC_CRYPTO_EARLY));
 	/* Send NEW_CONNECTION_ID frames to reach maximum connection IDs. */
-	err = quic_outq_transmit_new_conn_id(sk, 0, 0, cork, gfp);
+	err = quic_outq_transmit_new_conn_id(sk, 0, 0, 0, cork, gfp);
 	if (err)
 		goto err;
 	/* Enter established state, and start PLPMTUD timer. */
@@ -2948,6 +2953,9 @@ static int quic_sock_get_connection_id(struct sock *sk, u32 len,
 	if (copy_from_sockptr(&info, optval, len))
 		return -EFAULT;
 
+	if (!quic_paths(sk)->multipath_enabled)
+		info.path_id = 0;
+
 	id_set = info.dest ? quic_dest(sk) : quic_source(sk);
 	active = quic_conn_id_active(id_set);
 	info.active = quic_conn_id_number(active);
@@ -2956,7 +2964,7 @@ static int quic_sock_get_connection_id(struct sock *sk, u32 len,
 	 * transport parameters), this allows userspace to infer the full set
 	 * of valid connection IDs.
 	 */
-	info.prior_to = quic_conn_id_first_number(id_set);
+	info.prior_to = quic_conn_id_first_number(id_set, info.path_id);
 
 	if (copy_to_sockptr(optlen, &len, sizeof(len)) ||
 	    copy_to_sockptr(optval, &info, len))

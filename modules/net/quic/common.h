@@ -23,6 +23,7 @@
 
 #define QUIC_CONN_ID_MAX_LEN	20
 #define QUIC_CONN_ID_DEF_LEN	8
+#define QUIC_MAX_PATHS		8
 
 #define QUIC_PN_MAX_LEN		4 /* For encoded packet number */
 #define QUIC_PN_BITS		62

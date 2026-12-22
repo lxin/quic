@@ -108,6 +108,8 @@ struct quic_path_group {
 	u8 pref_addr:1; /* Preferred address offered (rfc9000#section-18.2) */
 	u8 alt_probes;  /* Number of PATH_CHALLENGE probes sent */
 	u8 alt_state;   /* Connection migration state (see above) */
+
+	u8 multipath_enabled:1; /* RFC 10069 negotiated */
 };
 
 static inline union quic_addr *quic_path_saddr(struct quic_path_group *paths,

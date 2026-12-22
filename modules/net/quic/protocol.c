@@ -99,14 +99,14 @@ static int quic_inet_listen(struct socket *sock, int backlog)
 	 * verification failure.
 	 */
 	quic_conn_id_generate(&conn_id);
-	err = quic_conn_id_add(dest, &conn_id, 0, NULL, gfp);
+	err = quic_conn_id_add(dest, &conn_id, 0, NULL, 0, gfp);
 	if (err)
 		goto free;
 	quic_conn_id_generate(&conn_id);
 	/* Pass NULL sk so this source conn_id is not hashed, as
 	 * quic_packet_refuse_close_create_and_xmit() rewrites it before use.
 	 */
-	err = quic_conn_id_add(source, &conn_id, 0, NULL, gfp);
+	err = quic_conn_id_add(source, &conn_id, 0, NULL, 0, gfp);
 	if (err)
 		goto free;
 	/* Install initial keys to generate Retry/Stateless Reset tokens. */
