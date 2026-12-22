@@ -69,6 +69,7 @@ struct quic_outqueue {
 	u32 payload_cipher_type;   /* Preferred cipher type for userspace */
 
 	u32 version; /* Preferred QUIC version */
+	u8 transport_params_ext_set:1; /* Peer transport params extension set */
 	/* Server: perform address validation (Retry) */
 	u8 validate_peer_address:1;
 	/* Disable Nagle-like coalescing for STREAM data */

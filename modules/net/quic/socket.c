@@ -2520,6 +2520,7 @@ static int quic_sock_set_transport_params_ext(struct sock *sk, u8 *p, u32 len)
 	}
 
 	quic_sock_apply_transport_param(sk, &param);
+	quic_outq(sk)->transport_params_ext_set = 1;
 	return 0;
 }
 
@@ -2615,9 +2616,9 @@ static int quic_sock_set_crypto_secret(struct sock *sk, void *kopt, u32 len)
 	}
 
 	/* rfc9001#section-8.2: require the peer's transport parameters
-	 * extension; max_udp_payload_size is 0 until it is applied.
+	 * extension before entering 1-RTT.
 	 */
-	if (!outq->max_udp_payload_size) {
+	if (!outq->transport_params_ext_set) {
 		errcode = QUIC_TRANSPORT_ERROR_CRYPTO +
 			  TLS_ALERT_MISSING_EXTENSION;
 		err = -EPROTO;
