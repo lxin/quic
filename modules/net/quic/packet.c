@@ -1890,9 +1890,11 @@ static int quic_packet_handshake_process(struct sock *sk, struct sk_buff *skb,
 			 * (rfc9002#appendix-A.8), set on a Handshake
 			 * ACK (has_sack) or HANDSHAKE_DONE.
 			 */
-			if (quic_is_serv(sk) || packet->has_sack)
+			if (is_serv || packet->has_sack)
 				paths->validated = 1;
-			quic_outq_space_discard(sk, QUIC_CRYPTO_INITIAL, gfp);
+			if (is_serv)
+				quic_outq_space_discard(sk, QUIC_CRYPTO_INITIAL,
+							gfp);
 		}
 
 skip:
@@ -3061,6 +3063,11 @@ static int quic_packet_xmit(struct sock *sk, struct sk_buff *skb, gfp_t gfp)
 		QUIC_INC_STATS(net, QUIC_MIB_PKT_ENCFASTPATHS);
 
 xmit:
+	/* rfc9001#section-4.9.1: a client MUST discard Initial keys when it
+	 * first sends a Handshake packet.
+	 */
+	if (packet->level == QUIC_CRYPTO_HANDSHAKE && !quic_is_serv(sk))
+		quic_outq_space_discard(sk, QUIC_CRYPTO_INITIAL, gfp);
 	if (quic_packet_bundle(sk, skb))
 		quic_packet_flush(sk);
 	return 0;
