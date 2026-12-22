@@ -1986,12 +1986,19 @@ static int quic_packet_path_alt_detect(struct sock *sk, struct sk_buff *skb,
 {
 	struct quic_pnspace *space = quic_pnspace(sk, QUIC_CRYPTO_APP);
 	struct quic_conn_id_set *source = quic_source(sk);
+	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_conn_id_set *dest = quic_dest(sk);
 	struct quic_packet *packet = quic_packet(sk);
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
 	u64 seqno;
 
-	cb->path = quic_path_detect_alt(quic_paths(sk), &packet->daddr,
+	/* Reordered packets can use an existing alternate, not create one. */
+	if (cb->number < space->max_pn_seen &&
+	    (!quic_path_saddr(paths, 1)->v4.sin_port ||
+	     !quic_path_daddr(paths, 1)->v4.sin_port))
+		return 0;
+
+	cb->path = quic_path_detect_alt(paths, &packet->daddr,
 					&packet->saddr, sk);
 	if (cb->number < space->max_pn_seen || !cb->path ||
 	    quic_conn_id_select_alt(dest, cb->seqno == source->active->number))
