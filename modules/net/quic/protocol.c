@@ -322,7 +322,7 @@ static int quic_conns_seq_show(struct seq_file *seq, void *v)
 	}
 
 	net = seq_file_net(seq);
-	seq_printf(seq, "%pK\t%d\t", sk, sk->sk_state);
+	seq_printf(seq, "%pK\t%d\t", sk, READ_ONCE(sk->sk_state));
 
 	paths = quic_paths(sk);
 	quic_seq_dump_addr(seq, quic_path_saddr(paths, 0));
@@ -330,8 +330,8 @@ static int quic_conns_seq_show(struct seq_file *seq, void *v)
 	quic_seq_dump_addr(seq, quic_path_uaddr(paths, 0));
 
 	outq = quic_outq(sk);
-	seq_printf(seq, "%u\t%u\t%u\t%u\t%u\t%u\t%u\t", outq->window,
-		   quic_packet(sk)->mss, outq->inflight,
+	seq_printf(seq, "%u\t%u\t%u\t%u\t%u\t%u\t%u\t", READ_ONCE(outq->window),
+		   READ_ONCE(quic_packet(sk)->mss), READ_ONCE(outq->inflight),
 		   READ_ONCE(sk->sk_wmem_queued), sk_rmem_alloc_get(sk),
 		   READ_ONCE(sk->sk_sndbuf), READ_ONCE(sk->sk_rcvbuf));
 
@@ -370,7 +370,7 @@ static int quic_eps_seq_show(struct seq_file *seq, void *v)
 	}
 
 	net = seq_file_net(seq);
-	seq_printf(seq, "%pK\t%d\t", sk, sk->sk_state);
+	seq_printf(seq, "%pK\t%d\t", sk, READ_ONCE(sk->sk_state));
 
 	paths = quic_paths(sk);
 	quic_seq_dump_addr(seq, quic_path_saddr(paths, 0));
