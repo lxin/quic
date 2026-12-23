@@ -275,14 +275,11 @@ void quic_packet_rcv_err_pmtu(struct sock *sk)
 	info = min_t(u32, paths->mtu_info, QUIC_PATH_MAX_PMTU);
 	/* If PLPMTUD is not enabled, update MSS using route and ICMP info. */
 	if (!paths->plpmtud_interval) {
-		/* Ensure we have a dst cached for update_pmtu().
-		 * ICMP errors apply to the main path (path 0). Use
-		 * quic_packet_config() to reset dst cache if path changed.
-		 */
+		/* Ensure path 0 has a cached dst for update_pmtu(). */
 		if (quic_packet_config(sk, QUIC_CRYPTO_APP, 0))
 			return;
 
-		dst = __sk_dst_get(sk);
+		dst = paths->path[0].dst;
 		if (dst) {
 			dst->ops->update_pmtu(dst, sk, NULL, info, false);
 			/* Invalidate cached dst. Next quic_packet_route()
@@ -290,7 +287,8 @@ void quic_packet_rcv_err_pmtu(struct sock *sk)
 			 * from the newly created route exception and call
 			 * quic_packet_mss_update().
 			 */
-			__sk_dst_reset(sk);
+			dst_release(dst);
+			paths->path[0].dst = NULL;
 		}
 		return;
 	}
@@ -305,7 +303,7 @@ void quic_packet_rcv_err_pmtu(struct sock *sk)
 	if (reset_timer)
 		quic_timer_reset(sk, QUIC_TIMER_PMTU, paths->plpmtud_interval);
 	if (pathmtu)
-		quic_packet_mss_update(sk, pathmtu + taglen);
+		quic_packet_mss_update(sk, pathmtu + taglen, 0);
 }
 
 /* Handle ICMP Toobig packet and update QUIC socket path MTU. */
@@ -718,7 +716,7 @@ static int quic_packet_retry_create_and_xmit(struct sock *sk)
 
 	/* Clear routing cache and compute flow route. */
 	__sk_dst_reset(sk);
-	err = quic_flow_route(sk, da, &packet->daddr, &fl);
+	err = quic_flow_route(sk, da, &packet->daddr, &fl, NULL, NULL);
 	if (err < 0)
 		return err;
 
@@ -774,7 +772,7 @@ static int quic_packet_retry_create_and_xmit(struct sock *sk)
 	quic_put_data(p, tag, QUIC_TAG_LEN);
 
 	/* Transmit the Retry packet. */
-	quic_lower_xmit(sk, skb, da, &fl);
+	quic_lower_xmit(sk, skb, da, &fl, sk_dst_get(sk));
 	return 0;
 }
 
@@ -812,7 +810,7 @@ static int quic_packet_version_create_and_xmit(struct sock *sk, gfp_t gfp)
 
 	/* Clear routing cache and compute flow route. */
 	__sk_dst_reset(sk);
-	err = quic_flow_route(sk, da, &packet->daddr, &fl);
+	err = quic_flow_route(sk, da, &packet->daddr, &fl, NULL, NULL);
 	if (err < 0)
 		return err;
 
@@ -848,7 +846,7 @@ static int quic_packet_version_create_and_xmit(struct sock *sk, gfp_t gfp)
 		p = quic_put_int(p, quic_versions[i][0], QUIC_VERSION_LEN);
 
 	/* Transmit the Version Negotiation packet. */
-	quic_lower_xmit(sk, skb, da, &fl);
+	quic_lower_xmit(sk, skb, da, &fl, sk_dst_get(sk));
 	return 0;
 }
 
@@ -895,7 +893,7 @@ static int quic_packet_stateless_reset_create_and_xmit(struct sock *sk, u32 len,
 
 	/* Clear routing cache and compute flow route. */
 	__sk_dst_reset(sk);
-	err = quic_flow_route(sk, da, &packet->daddr, &fl);
+	err = quic_flow_route(sk, da, &packet->daddr, &fl, NULL, NULL);
 	if (err < 0)
 		return err;
 
@@ -925,7 +923,7 @@ static int quic_packet_stateless_reset_create_and_xmit(struct sock *sk, u32 len,
 	quic_put_data(p, token, QUIC_CONN_ID_TOKEN_LEN);
 
 	/* Transmit the Stateless Reset packet. */
-	quic_lower_xmit(sk, skb, da, &fl);
+	quic_lower_xmit(sk, skb, da, &fl, sk_dst_get(sk));
 	return 0;
 }
 
@@ -950,9 +948,7 @@ static int quic_packet_refuse_close_create_and_xmit(struct sock *sk,
 	/* Use path[1] for sending; path[0] remains for listening only. */
 	quic_path_set_saddr(paths, 1, &packet->daddr);
 	quic_path_set_daddr(paths, 1, &packet->saddr);
-	/* Clear routing cache: path[1] is reused for every refusal, so
-	 * quic_packet_config() will not do it.
-	 */
+	/* Clear the listener's socket route cache as well. */
 	__sk_dst_reset(sk);
 
 	/* Install Initial keys for encryption with the client's version. */
@@ -2876,7 +2872,7 @@ static struct sk_buff *quic_packet_app_create(struct sock *sk, gfp_t gfp)
 }
 
 /* Update the MSS and inform congestion control. */
-void quic_packet_mss_update(struct sock *sk, u32 mss)
+void quic_packet_mss_update(struct sock *sk, u32 mss, u8 path_id)
 {
 	struct quic_packet *packet = quic_packet(sk);
 	struct quic_outqueue *outq = quic_outq(sk);
@@ -2885,35 +2881,60 @@ void quic_packet_mss_update(struct sock *sk, u32 mss)
 	/* Limit MSS for regular QUIC packets to the max UDP payload size. */
 	if (outq->max_udp_payload_size && mss > outq->max_udp_payload_size)
 		mss = outq->max_udp_payload_size;
-	packet->mss = (u16)mss;
+	if (quic_path_id(packet->path) == path_id)
+		packet->mss = (u16)mss;
 
 	/* Update congestion control with new payload space (including tag). */
-	quic_cong_set_mss(cong, packet->mss);
+	if (cong->mss == mss)
+		return;
+	quic_cong_set_mss(cong, mss);
 	quic_outq_sync_window(sk, cong->window);
 }
 
 /* Perform routing for the QUIC packet on the specified path, update header
  * length and MSS accordingly, reset path and start PMTU timer.
  */
-static int quic_packet_route(struct sock *sk)
+int quic_packet_route(struct sock *sk)
 {
 	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_packet *packet = quic_packet(sk);
 	union quic_addr *sa, *da;
+	struct quic_path *path;
 	u32 pmtu;
 	int err;
 
 	da = quic_path_daddr(paths, packet->path);
 	sa = quic_path_saddr(paths, packet->path);
-	err = quic_flow_route(sk, da, sa, &paths->fl);
-	if (err)
-		return err < 0 ? err : 0;
+	path = quic_slot(paths, packet->path);
+	err = quic_flow_route(sk, da, sa, &path->fl, &path->dst,
+			      &path->dst_cookie);
+	if (err < 0)
+		return err;
 
+	if (!packet->path && __sk_dst_get(sk) != path->dst)
+		sk_dst_set(sk, dst_clone(path->dst));
 	packet->hlen = quic_encap_len(da);
-	pmtu = clamp(dst_mtu(__sk_dst_get(sk)),
+	pmtu = clamp(dst_mtu(path->dst),
 		     QUIC_PATH_MIN_PMTU, QUIC_PATH_MAX_PMTU);
-	quic_packet_mss_update(sk, pmtu - packet->hlen);
+	/* The migration probe shares path 0's controller. Do not replace
+	 * its validated MSS until the alternate path is promoted.
+	 */
+	if (packet->path == 1) {
+		u32 limit = quic_outq(sk)->max_udp_payload_size;
 
+		packet->mss = min_not_zero(pmtu - packet->hlen, limit);
+		return 0;
+	}
+	if (!packet->path && paths->route_mtu == pmtu) {
+		packet->mss = quic_cong(sk)->mss;
+		return 0;
+	}
+	quic_packet_mss_update(sk, pmtu - packet->hlen,
+			       quic_path_id(packet->path));
+	if (packet->path)
+		return 0;
+
+	paths->route_mtu = pmtu;
 	if (!quic_is_listen(sk)) {
 		quic_path_pl_reset(paths);
 		quic_timer_reset(sk, QUIC_TIMER_PMTU, paths->plpmtud_interval);
@@ -2976,22 +2997,22 @@ int quic_packet_config(struct sock *sk, u8 level, u8 path)
 	packet->ipfragok = level && !!quic_paths(sk)->plpmtud_interval;
 
 	if (packet->path != path) {
-		/* Path changed; update and reset routing cache */
+		/* A pending bundle still needs the previous path's route. */
+		quic_packet_flush(sk);
 		packet->path = path;
-		__sk_dst_reset(sk);
 	}
 
 	/* Perform routing and MSS update for the configured packet. */
 	return quic_packet_route(sk);
 }
 
-int quic_packet_update(struct sock *sk, u8 level, bool force)
+int quic_packet_update(struct sock *sk, u8 level, u8 path, bool force)
 {
 	struct quic_packet *packet = quic_packet(sk);
 
-	if (!force && packet->level == level && !packet->path)
+	if (!force && packet->level == level && packet->path == path)
 		return 0;
-	return quic_packet_config(sk, level, 0);
+	return quic_packet_config(sk, level, path);
 }
 
 static int quic_packet_xmit(struct sock *sk, struct sk_buff *skb, gfp_t gfp);
@@ -3010,7 +3031,7 @@ void quic_packet_flush_txq(struct sock *sk)
 
 	while ((skb = __skb_dequeue(head)) != NULL) {
 		cb = QUIC_SKB_CB(skb);
-		if (quic_packet_config(sk, cb->level, cb->path)) {
+		if (quic_packet_update(sk, cb->level, cb->path, true)) {
 			kfree_skb(skb);
 			continue;
 		}
@@ -3188,11 +3209,12 @@ void quic_packet_flush(struct sock *sk)
 {
 	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_packet *packet = quic_packet(sk);
+	struct quic_path *path;
 
 	if (packet->head) {
+		path = quic_slot(paths, packet->path);
 		quic_lower_xmit(sk, packet->head,
-				quic_path_daddr(paths, packet->path),
-				&paths->fl);
+				&path->daddr, &path->fl, dst_clone(path->dst));
 		packet->head = NULL;
 	}
 }

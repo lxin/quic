@@ -58,6 +58,9 @@ struct quic_udp_sock {
 struct quic_path {
 	union quic_addr daddr; /* Destination address */
 	union quic_addr saddr; /* Source address */
+	struct flowi fl;       /* Cached route for this path */
+	struct dst_entry *dst;
+	u32 dst_cookie;
 
 	/* Wrapped UDP socket for receiving QUIC */
 	struct quic_udp_sock *udp_sk;
@@ -79,7 +82,6 @@ struct quic_path_group {
 	u8 entropy[QUIC_PATH_ENTROPY_LEN]; /* Entropy for PATH_CHALLENGE */
 	struct quic_path path[2]; /* Active path (0) and alternate path (1) */
 	struct quic_multipath __rcu *mp;
-	struct flowi fl;          /* Flow info from routing decisions */
 
 	/* Anti-amplification limit (rfc9000#section-8) */
 	u32 ampl_sndlen; /* Bytes sent before address is validated */
@@ -96,6 +98,7 @@ struct quic_path_group {
 		u8 state;       /* Probe state machine (rfc8899#section-5.2) */
 	} pl;
 	u32 mtu_info; /* PMTU value from received ICMP, pending apply */
+	u32 route_mtu;/* Last route MTU on path 0 */
 
 	u32 plpmtud_interval;   /* Time interval for the PLPMTUD probe timer */
 	u32 keepalive_interval; /* Time interval to maintain path liveness */
@@ -143,10 +146,30 @@ static inline union quic_addr *quic_path_saddr(struct quic_path_group *paths,
 	return &quic_slot(paths, path)->saddr;
 }
 
+static inline void quic_path_seq_begin(struct quic_path_group *paths)
+{
+	local_bh_disable();
+	preempt_disable_nested();
+	write_seqcount_begin(&paths->path_seq);
+}
+
+static inline void quic_path_seq_end(struct quic_path_group *paths)
+{
+	write_seqcount_end(&paths->path_seq);
+	preempt_enable_nested();
+	local_bh_enable();
+}
+
 static inline void quic_path_set_saddr(struct quic_path_group *paths, u8 path,
 				       union quic_addr *addr)
 {
-	memcpy(quic_path_saddr(paths, path), addr, sizeof(*addr));
+	struct quic_path *p = quic_slot(paths, path);
+
+	dst_release(p->dst);
+	p->dst = NULL;
+	quic_path_seq_begin(paths);
+	memcpy(&p->saddr, addr, sizeof(*addr));
+	quic_path_seq_end(paths);
 }
 
 static inline union quic_addr *quic_path_daddr(struct quic_path_group *paths,
@@ -158,7 +181,13 @@ static inline union quic_addr *quic_path_daddr(struct quic_path_group *paths,
 static inline void quic_path_set_daddr(struct quic_path_group *paths, u8 path,
 				       union quic_addr *addr)
 {
-	memcpy(quic_path_daddr(paths, path), addr, sizeof(*addr));
+	struct quic_path *p = quic_slot(paths, path);
+
+	dst_release(p->dst);
+	p->dst = NULL;
+	quic_path_seq_begin(paths);
+	memcpy(&p->daddr, addr, sizeof(*addr));
+	quic_path_seq_end(paths);
 }
 
 static inline union quic_addr *quic_path_uaddr(struct quic_path_group *paths,

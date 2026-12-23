@@ -581,7 +581,7 @@ static int quic_init_sock(struct sock *sk)
 static void quic_destroy_sock(struct sock *sk)
 {
 	struct quic_pnspace *space;
-	u8 i;
+	u8 i, slots;
 
 	/* Destroy runs unlocked: flush work and stop timers before freeing the
 	 * queues, so skb destructors cannot race the memory uncharge.
@@ -599,8 +599,9 @@ static void quic_destroy_sock(struct sock *sk)
 		kfree(space);
 	}
 
-	quic_path_unbind(sk, quic_paths(sk), 0);
-	quic_path_unbind(sk, quic_paths(sk), 1);
+	slots = rcu_access_pointer(quic_paths(sk)->mp) ? QUIC_PATH_SLOTS : 2;
+	for (i = 0; i < slots; i++)
+		quic_path_unbind(sk, quic_paths(sk), i);
 
 	quic_conn_id_set_free(quic_source(sk));
 	quic_conn_id_set_free(quic_dest(sk));
@@ -1264,8 +1265,8 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 	u32 flags = msg->msg_flags;
 	struct quic_frame *frame;
 	gfp_t gfp = GFP_KERNEL;
+	u8 level, slot = 0;
 	long timeo;
-	u8 level;
 
 	lock_sock(sk);
 	err = quic_msghdr_parse(sk, msg, &hinfo, &sinfo, &has_hinfo,
@@ -1321,7 +1322,7 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 			/* Set packet context (overhead, MSS, etc.) before
 			 * fragmentation.
 			 */
-			if (quic_packet_update(sk, level, !bytes)) {
+			if (quic_packet_update(sk, level, slot, !bytes)) {
 				if (!bytes) {
 					err = -ENETUNREACH;
 					goto err;
@@ -1380,7 +1381,7 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 			if (err)
 				goto err;
 		}
-		if (quic_packet_update(sk, level, true)) {
+		if (quic_packet_update(sk, level, slot, true)) {
 			err = -ENETUNREACH;
 			goto err;
 		}
@@ -1438,7 +1439,7 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 			}
 		}
 
-		if (quic_packet_update(sk, level, !bytes)) {
+		if (quic_packet_update(sk, level, 0, !bytes)) {
 			if (!bytes) {
 				err = -ENETUNREACH;
 				goto err;
@@ -2227,7 +2228,9 @@ static int quic_sock_connection_migrate(struct sock *sk, struct sockaddr *addr,
 	quic_path_set_saddr(paths, 1, &a);
 	err = quic_path_bind(sk, paths, 1);
 	if (err) {
+		quic_path_seq_begin(paths);
 		memset(quic_path_saddr(paths, 1), 0, sizeof(a));
+		quic_path_seq_end(paths);
 		return err;
 	}
 	/* Set path 1 destination addr same as path 0 and configure routing. */
@@ -2625,7 +2628,7 @@ static int quic_sock_set_crypto_secret(struct sock *sk, void *kopt, u32 len)
 	struct quic_frame *pos;
 	gfp_t gfp = GFP_KERNEL;
 	struct sk_buff *skb;
-	union quic_addr *a;
+	union quic_addr a;
 	bool cork = false;
 	int err;
 
@@ -2742,14 +2745,17 @@ done:
 		/* If the local address for new path is different from the
 		 * current one, bind to the new address.
 		 */
-		a = quic_path_saddr(paths, 1);
-		a->v4.sin_port = quic_path_saddr(paths, 0)->v4.sin_port;
-		if (!quic_cmp_sk_addr(sk, quic_path_saddr(paths, 0), a)) {
-			a->v4.sin_port = 0;
+		a = *quic_path_saddr(paths, 1);
+		a.v4.sin_port = quic_path_saddr(paths, 0)->v4.sin_port;
+		if (!quic_cmp_sk_addr(sk, quic_path_saddr(paths, 0), &a)) {
+			a.v4.sin_port = 0;
+			quic_path_set_saddr(paths, 1, &a);
 			if (quic_path_bind(sk, paths, 1)) {
 				/* Ignore preferred address. */
 				paths->pref_addr = 0;
 			}
+		} else {
+			quic_path_set_saddr(paths, 1, &a);
 		}
 		goto out;
 	}

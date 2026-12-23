@@ -637,7 +637,7 @@ void quic_outq_transmit_probe(struct sock *sk, gfp_t gfp)
 	/* Save the packet number used for confirming the probe via ACK. */
 	pathmtu = quic_path_pl_send(paths, space->next_pn);
 	if (pathmtu) /* Pathmtu may drop if probe failures exceeds. */
-		quic_packet_mss_update(sk, pathmtu + taglen);
+		quic_packet_mss_update(sk, pathmtu + taglen, 0);
 	/* Set probe packet size and encryption level. */
 	info.size = paths->pl.probe_size;
 	info.level = QUIC_CRYPTO_APP;
@@ -765,7 +765,7 @@ static void quic_outq_path_confirm(struct sock *sk, u8 level, s64 largest,
 	pathmtu = quic_path_pl_recv(paths, &raise_timer, &complete);
 	if (pathmtu) {
 		pathmtu += quic_packet_taglen(quic_packet(sk));
-		quic_packet_mss_update(sk, pathmtu);
+		quic_packet_mss_update(sk, pathmtu, 0);
 	}
 	if (!complete) /* Continue sending probe if PLPMTUD incomplete. */
 		quic_outq_transmit_probe(sk, gfp);
@@ -1670,8 +1670,10 @@ int quic_outq_transmit_retire_conn_id(struct sock *sk, u64 prior, u8 path,
 /* Configure outqueue from transport parameters. */
 void quic_outq_set_param(struct sock *sk, struct quic_transport_param *p)
 {
+	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_cong *cong = quic_cong(sk);
+	u8 i, slots;
 
 	if (!p->remote)
 		return;
@@ -1693,8 +1695,13 @@ void quic_outq_set_param(struct sock *sk, struct quic_transport_param *p)
 	/* max_datagram_frame_size or max_udp_payload_size changed; reset the
 	 * route so quic_packet_config() recalculates the MSS.
 	 */
-	__sk_dst_reset(sk);
-	quic_packet_config(sk, QUIC_CRYPTO_APP, 0);
+	paths->route_mtu = 0;
+	slots = rcu_access_pointer(paths->mp) ? QUIC_PATH_SLOTS : 2;
+	for (i = 0; i < slots; i++) {
+		dst_release(quic_slot(paths, i)->dst);
+		quic_slot(paths, i)->dst = NULL;
+	}
+	quic_packet_route(sk);
 }
 
 /* Populate transport parameters from outqueue. */

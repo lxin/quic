@@ -25,9 +25,9 @@ bool quic_is_any_addr(union quic_addr *a);
 u32 quic_encap_len(union quic_addr *a);
 
 void quic_lower_xmit(struct sock *sk, struct sk_buff *skb, union quic_addr *da,
-		     struct flowi *fl);
+		     struct flowi *fl, struct dst_entry *dst);
 int quic_flow_route(struct sock *sk, union quic_addr *da, union quic_addr *sa,
-		    struct flowi *fl);
+		    struct flowi *fl, struct dst_entry **dstp, u32 *cookiep);
 void quic_udp_conf_init(struct sock *sk, struct udp_port_cfg *conf,
 			union quic_addr *a);
 

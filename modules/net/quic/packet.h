@@ -109,14 +109,14 @@ int quic_packet_process(struct sock *sk, struct sk_buff *skb, gfp_t gfp);
 int quic_packet_tail(struct sock *sk, struct quic_frame *frame);
 u16 quic_packet_overhead(struct sock *sk, u8 level, u8 path);
 
-int quic_packet_update(struct sock *sk, u8 level, bool force);
+int quic_packet_update(struct sock *sk, u8 level, u8 path, bool force);
 int quic_packet_config(struct sock *sk, u8 level, u8 path);
 
 int quic_packet_create_and_xmit(struct sock *sk, gfp_t gfp);
 void quic_packet_flush_txq(struct sock *sk);
 void quic_packet_flush_rxq(struct sock *sk);
 
-void quic_packet_mss_update(struct sock *sk, u32 mss);
+void quic_packet_mss_update(struct sock *sk, u32 mss, u8 path_id);
 void quic_packet_flush(struct sock *sk);
 void quic_packet_init(struct sock *sk);
 void quic_packet_free(struct sock *sk);
@@ -125,3 +125,5 @@ int quic_packet_select_version(struct sock *sk, u32 *versions, u8 count);
 u32 *quic_packet_compatible_versions(u32 version);
 
 void quic_packet_rcv_err_pmtu(struct sock *sk);
+
+int quic_packet_route(struct sock *sk);
