@@ -2527,6 +2527,70 @@ static int quic_sock_set_transport_params_ext(struct sock *sk, u8 *p, u32 len)
 /* rfc8446#section-6: missing_extension alert, sent as a CRYPTO_ERROR. */
 #define TLS_ALERT_MISSING_EXTENSION	109
 
+static int quic_sock_check_crypto_secret(struct sock *sk,
+					  struct quic_crypto_secret *s,
+					  u32 *errcode)
+{
+	bool is_serv = quic_is_serv(sk), app = s->level == QUIC_CRYPTO_APP;
+	bool early = s->level == QUIC_CRYPTO_EARLY;
+	struct quic_crypto *crypto;
+	u8 level;
+
+	/* Accept only supported levels: Handshake, 0-RTT (Early), or 1-RTT
+	 * (App). The initial secret was already derived in-kernel using the
+	 * original destination connection ID.
+	 */
+	if (!app && !early && s->level != QUIC_CRYPTO_HANDSHAKE)
+		return -EINVAL;
+	if (early && !(s->send ^ is_serv))
+		return -EINVAL;
+
+	/* Reject if already installed or discarded. */
+	crypto = quic_crypto(sk, s->level);
+	if (crypto->discarded ||
+	    (s->send ? crypto->send_ready : crypto->recv_ready))
+		return -EINVAL;
+
+	if (early && s->send)
+		return 0;
+
+	/* Verify previous level progressed (rfc9001/#section-4.1.5). */
+	level = QUIC_CRYPTO_INITIAL;
+	if (app && is_serv && !s->send)
+		level = QUIC_CRYPTO_HANDSHAKE;
+	if ((!is_serv || level == QUIC_CRYPTO_HANDSHAKE) &&
+	    !quic_crypto(sk, level)->send_offset)
+		return -EINVAL;
+
+	level = QUIC_CRYPTO_INITIAL;
+	if (app && (!is_serv || !s->send))
+		level = QUIC_CRYPTO_HANDSHAKE;
+	if (!quic_crypto(sk, level)->recv_offset)
+		return -EINVAL;
+
+	/* rfc9001#section-4.1.3:
+	 *
+	 * When TLS provides keys for a higher encryption level, if there is
+	 * data from a previous encryption level that TLS has not consumed,
+	 * this MUST be treated as a connection error of type
+	 * PROTOCOL_VIOLATION.
+	 */
+	if (!s->send && !early && quic_inq_has_crypto_data(sk)) {
+		*errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
+		return -EPROTO;
+	}
+
+	/* rfc9001#section-8.2: require the peer's transport parameters
+	 * extension before entering 1-RTT.
+	 */
+	if (app && !quic_outq(sk)->transport_params_ext_set) {
+		*errcode = QUIC_TRANSPORT_ERROR_CRYPTO +
+			   TLS_ALERT_MISSING_EXTENSION;
+		return -EPROTO;
+	}
+	return 0;
+}
+
 static int quic_sock_set_crypto_secret(struct sock *sk, void *kopt, u32 len)
 {
 	struct quic_path_group *paths = quic_paths(sk);
@@ -2541,7 +2605,7 @@ static int quic_sock_set_crypto_secret(struct sock *sk, void *kopt, u32 len)
 	struct sk_buff *skb;
 	union quic_addr *a;
 	bool cork = false;
-	u32 errcode;
+	u32 errcode = 0;
 	int err;
 
 	if (!quic_is_establishing(sk))
@@ -2549,44 +2613,20 @@ static int quic_sock_set_crypto_secret(struct sock *sk, void *kopt, u32 len)
 
 	quic_copy_common(&s, sizeof(s), kopt, len);
 
-	/* Accept only supported levels: Handshake, 0-RTT (Early), or 1-RTT
-	 * (App).  The initial secret was already derived in-kernel using the
-	 * original destination connection ID.
-	 */
-	if (s.level != QUIC_CRYPTO_APP &&
-	    s.level != QUIC_CRYPTO_EARLY &&
-	    s.level != QUIC_CRYPTO_HANDSHAKE) {
+	err = quic_sock_check_crypto_secret(sk, &s, &errcode);
+	if (err) {
 		memzero_explicit(s.secret, sizeof(s.secret));
-		return -EINVAL;
-	}
-
-	crypto = quic_crypto(sk, s.level);
-	if (crypto->discarded ||
-	    (s.send ? crypto->send_ready : crypto->recv_ready)) {
-		memzero_explicit(s.secret, sizeof(s.secret));
-		return -EINVAL;
+		if (errcode)
+			goto err;
+		return err;
 	}
 
 	/* Install keys into the crypto context. */
+	crypto = quic_crypto(sk, s.level);
 	err = quic_crypto_set_secret(crypto, &s, packet->version);
 	memzero_explicit(s.secret, sizeof(s.secret));
 	if (err)
 		return err;
-
-	/* rfc9001#section-4.1.3:
-	 *
-	 * When TLS provides keys for a higher encryption level, if there is
-	 * data from a previous encryption level that TLS has not consumed,
-	 * this MUST be treated as a connection error of type
-	 * PROTOCOL_VIOLATION.
-	 */
-	errcode = QUIC_TRANSPORT_ERROR_INTERNAL;
-	if (s.level != QUIC_CRYPTO_EARLY && !s.send &&
-	    quic_inq_has_crypto_data(sk)) {
-		errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
-		err = -EPROTO;
-		goto err;
-	}
 
 	if (s.level != QUIC_CRYPTO_APP) {
 		if (s.send) { /* 0-RTT or Handshake send key is ready. */
@@ -2613,16 +2653,6 @@ static int quic_sock_set_crypto_secret(struct sock *sk, void *kopt, u32 len)
 		if (quic_is_closed(sk))
 			return -EPIPE;
 		return 0;
-	}
-
-	/* rfc9001#section-8.2: require the peer's transport parameters
-	 * extension before entering 1-RTT.
-	 */
-	if (!outq->transport_params_ext_set) {
-		errcode = QUIC_TRANSPORT_ERROR_CRYPTO +
-			  TLS_ALERT_MISSING_EXTENSION;
-		err = -EPROTO;
-		goto err;
 	}
 
 	if (s.send) {
@@ -2708,6 +2738,7 @@ done:
 	if (paths->pref_addr && quic_path_bind(sk, paths, 1))
 		paths->pref_addr = 0; /* Ignore preferred address. */
 
+	errcode = QUIC_TRANSPORT_ERROR_INTERNAL;
 	/* Send NEW_TOKEN and HANDSHAKE_DONE frames (server only). */
 	err = quic_outq_transmit_frame(sk, QUIC_FRAME_NEW_TOKEN, NULL, 0, true,
 				       gfp);

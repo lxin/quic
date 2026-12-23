@@ -547,16 +547,22 @@ static int set_fake_keys(int sockfd, uint8_t level, uint8_t serv)
 		return -1;
 	}
 
-	s = &fake_keys[i][serv];
-	s->send = 1;
-	s->level = level;
-	if (setopt_pass(sockfd, QUIC_SOCKOPT_CRYPTO_SECRET, s, sizeof(*s)))
-		return -1;
-	s = &fake_keys[i][!serv];
-	s->send = 0;
-	s->level = level;
-	if (setopt_pass(sockfd, QUIC_SOCKOPT_CRYPTO_SECRET, s, sizeof(*s)))
-		return -1;
+	if (i || !serv) {
+		s = &fake_keys[i][serv];
+		s->send = 1;
+		s->level = level;
+		if (setopt_pass(sockfd, QUIC_SOCKOPT_CRYPTO_SECRET, s,
+				sizeof(*s)))
+			return -1;
+	}
+	if (i || serv) {
+		s = &fake_keys[i][!serv];
+		s->send = 0;
+		s->level = level;
+		if (setopt_pass(sockfd, QUIC_SOCKOPT_CRYPTO_SECRET, s,
+				sizeof(*s)))
+			return -1;
+	}
 	return 0;
 }
 
