@@ -55,6 +55,9 @@ struct quic_pnspace *quic_mp_recv_path(struct sock *sk, struct quic_skb_cb *cb,
 		cb->errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
 		return ERR_PTR(-EINVAL);
 	}
+	if (path_id && quic_path(paths, path_id)->abandoned &&
+	    !quic_path(paths, path_id)->expires)
+		return ERR_PTR(-EINVAL);
 	space = quic_mp_init_path(sk, path_id, gfp);
 	if (IS_ERR(space))
 		cb->errcode = QUIC_TRANSPORT_ERROR_INTERNAL;
@@ -88,6 +91,8 @@ int quic_mp_prepare_path(struct sock *sk, u8 path_id)
 
 	if (path_id && !quic_mp_allowed(paths, path_id))
 		return -EAGAIN;
+	if (quic_path(paths, path_id)->abandoned)
+		return -EHOSTUNREACH;
 	if (path_id && !quic_mp_has_conn_ids(sk, path_id))
 		return -EAGAIN;
 	return PTR_ERR_OR_ZERO(quic_mp_init_path(sk, path_id, GFP_ATOMIC));
@@ -119,7 +124,8 @@ u64 quic_mp_key_update_delay(struct sock *sk)
 	u8 id;
 
 	quic_for_each_path(paths, id, 0) {
-		if (!quic_pnspace(sk, QUIC_CRYPTO_APP, id))
+		if (!quic_pnspace(sk, QUIC_CRYPTO_APP, id) ||
+		    quic_path(paths, id)->abandoned)
 			continue;
 		pto = max(pto, quic_cong(sk, id)->pto);
 	}
@@ -220,7 +226,7 @@ void quic_mp_recv_challenge(struct sock *sk, u8 slot, gfp_t gfp)
 	struct quic_path *path = quic_slot(quic_paths(sk), slot);
 
 	/* Failure to queue a reverse probe must not suppress PATH_RESPONSE. */
-	if (quic_is_serv(sk) && !path->used)
+	if (quic_is_serv(sk) && !path->used && !path->abandoned)
 		quic_mp_probe_path(sk, slot, true, gfp);
 }
 
@@ -259,7 +265,7 @@ static bool quic_mp_usable(struct sock *sk, u8 path_id)
 {
 	struct quic_path *path = quic_path(quic_paths(sk), path_id);
 
-	if (!quic_mp_has_conn_ids(sk, path_id))
+	if (path->abandoned || !quic_mp_has_conn_ids(sk, path_id))
 		return false;
 	return !path_id || (path->used && path->validated);
 }
@@ -269,7 +275,8 @@ u8 quic_mp_ack_path(struct sock *sk, u8 preferred_slot)
 	u8 path_id = quic_path_id(preferred_slot);
 	u8 i;
 
-	if (!path_id || quic_mp_has_conn_ids(sk, path_id))
+	if (!quic_path(quic_paths(sk), path_id)->abandoned &&
+	    (!path_id || quic_mp_has_conn_ids(sk, path_id)))
 		return preferred_slot;
 	quic_for_each_path(quic_paths(sk), i, 0) {
 		if (i == path_id)
@@ -280,12 +287,98 @@ u8 quic_mp_ack_path(struct sock *sk, u8 preferred_slot)
 	return preferred_slot;
 }
 
+static int quic_mp_request_cid(struct sock *sk, u8 path_id, gfp_t gfp)
+{
+	struct quic_pathinfo info = { .path_id = path_id };
+	struct quic_outqueue *outq = quic_outq(sk);
+	struct quic_frame *frame;
+
+	list_for_each_entry(frame, &outq->control_list, list)
+		if (frame->type == QUIC_FRAME_PATH_CIDS_BLOCKED &&
+		    quic_frame_path_id(frame) == path_id)
+			return 0;
+	list_for_each_entry(frame, &outq->transmitted_list, list)
+		if (frame->type == QUIC_FRAME_PATH_CIDS_BLOCKED &&
+		    quic_frame_path_id(frame) == path_id)
+			return 0;
+
+	info.value = quic_conn_id_next_number(quic_dest(sk), path_id);
+	return quic_outq_transmit_frame(sk, QUIC_FRAME_PATH_CIDS_BLOCKED,
+					&info, 0, false, gfp);
+}
+
+static void quic_mp_retire_path(struct sock *sk, u8 path_id)
+{
+	struct quic_path_group *paths = quic_paths(sk);
+	u8 slot = quic_slot_id(path_id);
+	struct quic_path *path;
+
+	path = quic_slot(paths, slot);
+	path->abandoned = 1;
+	if (!path_id) {
+		quic_timer_stop(sk, QUIC_TIMER_PMTU);
+		quic_path_unbind(sk, paths, 1);
+	} else {
+		/* Drain reordered packets for three PTOs (RFC 10069, 3.4). */
+		path->expires = quic_ktime_get_us() +
+				3ULL * quic_cong(sk, path_id)->pto;
+	}
+	if (!quic_is_closed(sk))
+		quic_outq_path_reroute(sk, slot);
+	quic_conn_id_abandon(quic_dest(sk), path_id);
+	quic_outq_sync_window(sk);
+	if (quic_is_established(sk)) {
+		quic_outq_update_loss_timer(sk);
+		quic_timer_reset_path(sk);
+	}
+}
+
+/* Reply on another path if the peer sent PATH_ABANDON on the path
+ * being abandoned. Prefer path 0 unless it is the one being retired.
+ */
+static int quic_mp_reply_slot(struct sock *sk, u8 path_id, u8 slot)
+{
+	struct quic_path_group *paths = quic_paths(sk);
+	u8 i;
+
+	if (quic_path_id(slot) != path_id &&
+	    quic_mp_usable(sk, quic_path_id(slot)))
+		return slot;
+
+	quic_for_each_path(paths, i, 0)
+		if (i != path_id && quic_mp_usable(sk, i))
+			return quic_slot_id(i);
+	return -EHOSTUNREACH;
+}
+
+static int quic_mp_abandon_path(struct sock *sk, u8 path_id, u64 error,
+				gfp_t gfp)
+{
+	struct quic_pathinfo info = { .path_id = path_id, .value = error };
+	int slot, err;
+
+	if (quic_path(quic_paths(sk), path_id)->abandoned)
+		return -EALREADY;
+	slot = quic_mp_reply_slot(sk, path_id, 0);
+	if (slot < 0)
+		return -EINVAL;
+
+	err = quic_outq_transmit_frame(sk, QUIC_FRAME_PATH_ABANDON, &info, slot,
+				       true, gfp);
+	if (err)
+		return err;
+	quic_mp_retire_path(sk, path_id);
+	quic_outq_transmit(sk, gfp);
+	return 0;
+}
+
 bool quic_mp_retransmit_probe(struct sock *sk, gfp_t gfp)
 {
 	struct quic_path_group *paths = quic_paths(sk);
 	u64 now = quic_ktime_get_us();
 	struct quic_path *path;
 	bool pending = false;
+	int err;
 	u8 i;
 
 	quic_for_each_path(paths, i, 1) {
@@ -295,6 +388,12 @@ bool quic_mp_retransmit_probe(struct sock *sk, gfp_t gfp)
 		path = quic_path(paths, i);
 		if (!path->expires || path->expires > now)
 			continue;
+		if (path->abandoned) {
+			path->expires = 0;
+			quic_conn_id_abandon(quic_source(sk), i);
+			quic_path_unbind(sk, paths, slot);
+			continue;
+		}
 
 		/* The amplification limit can stall a queued probe. */
 		old = &quic_multipath(paths)->previous[i - 1];
@@ -320,6 +419,30 @@ bool quic_mp_retransmit_probe(struct sock *sk, gfp_t gfp)
 		/* Retry allocation failures without consuming a probe. */
 		path->expires = quic_path_probe_deadline(sk);
 		pending = true;
+		/* A peer's PATH_CHALLENGE may precede its first CID. Keep
+		 * PATH_RESPONSE on this path and signal the blockage once.
+		 */
+		if (!quic_conn_id_active(quic_dest(sk), i)) {
+			u64 error = QUIC_NO_CID_AVAILABLE_FOR_PATH;
+
+			if (path->cid_waits >= QUIC_MAX_PATH_PROBES) {
+				err = quic_mp_abandon_path(sk, i, error, gfp);
+				if (err == -EINVAL)
+					goto no_viable;
+			} else if (path->cid_waits ||
+				   !quic_mp_request_cid(sk, i, gfp))
+				path->cid_waits++;
+			continue;
+		}
+		path->cid_waits = 0;
+		if (path->probes >= QUIC_MAX_PATH_PROBES) {
+			u64 error = QUIC_PATH_UNSTABLE_OR_POOR;
+
+			err = quic_mp_abandon_path(sk, i, error, gfp);
+			if (err == -EINVAL)
+				goto no_viable;
+			continue;
+		}
 		if (quic_outq_control_find(sk, QUIC_FRAME_PATH_CHALLENGE,
 					   slot)) {
 			quic_outq_transmit(sk, gfp);
@@ -328,6 +451,12 @@ bool quic_mp_retransmit_probe(struct sock *sk, gfp_t gfp)
 		if (!quic_path_probe(sk, slot, false, gfp))
 			path->probes++;
 	}
+	return pending;
+no_viable:
+	quic_outq_transmit_close(sk, 0, QUIC_TRANSPORT_ERROR_NO_VIABLE_PATH,
+				 gfp);
+	quic_mp_retire_path(sk, i);
+	path->expires = 0;
 	return pending;
 }
 
@@ -340,7 +469,7 @@ void quic_mp_rebind(struct sock *sk, struct sk_buff *skb, gfp_t gfp)
 	struct quic_path *path;
 
 	path = quic_slot(paths, slot);
-	if (!path->validated ||
+	if (!path->validated || path->abandoned ||
 	    quic_cmp_sk_addr(sk, &path->daddr, &packet->saddr) ||
 	    !quic_cmp_sk_addr(sk, &path->saddr, &packet->daddr))
 		return;

@@ -68,7 +68,8 @@ static inline bool quic_mp_cid_allowed(struct sock *sk, u8 id)
 {
 	struct quic_path_group *paths = quic_paths(sk);
 
-	return !id || quic_mp_allowed(paths, id);
+	return (!id || quic_mp_allowed(paths, id)) &&
+	       !quic_path(paths, id)->abandoned;
 }
 
 u64 quic_mp_key_update_delay(struct sock *sk);

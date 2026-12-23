@@ -265,7 +265,7 @@ static bool quic_packet_pmtu_match(struct sock *sk, u8 slot,
 {
 	struct quic_path *path = quic_slot(quic_paths(sk), slot);
 
-	return path->daddr.v4.sin_port &&
+	return !path->abandoned && path->daddr.v4.sin_port &&
 	       quic_cmp_sk_addr(sk, &path->saddr, &mtu->saddr) &&
 	       quic_cmp_sk_addr(sk, &path->daddr, &mtu->daddr);
 }
@@ -1595,7 +1595,7 @@ static int quic_packet_process_error(struct sock *sk, struct sk_buff *skb,
 	}
 
 send:
-	quic_outq_transmit_close(sk, cb->errframe, cb->errcode);
+	quic_outq_transmit_close(sk, cb->errframe, cb->errcode, GFP_KERNEL);
 	kfree_skb(skb);
 	return err;
 }
@@ -2073,6 +2073,9 @@ static int quic_packet_path_alt_detect(struct sock *sk, struct sk_buff *skb,
 		return 0;
 	}
 
+	if (paths->path[0].abandoned)
+		return 0;
+
 	cb->path = quic_path_detect_alt(paths, &packet->daddr, &packet->saddr,
 					sk, cb->number < space->max_pn_seen);
 	if (cb->number < space->max_pn_seen || !cb->path ||
@@ -2154,7 +2157,8 @@ static int quic_packet_app_process_done(struct sock *sk, struct sk_buff *skb,
 	u16 type;
 
 	/* Only process migration on the latest PN seen. */
-	if (!space->path_id && cb->number == space->max_pn_seen)
+	if (!space->path_id && !paths->path[0].abandoned &&
+	    cb->number == space->max_pn_seen)
 		quic_packet_path_alt_process(sk, skb, gfp);
 
 	if (packet->has_sack) {
@@ -3104,7 +3108,8 @@ int quic_packet_update(struct sock *sk, u8 level, u8 path, bool force)
 	struct quic_packet *packet = quic_packet(sk);
 	int err;
 
-	if (!force && packet->level == level && packet->path == path)
+	if (!force && packet->level == level && packet->path == path &&
+	    !quic_slot(quic_paths(sk), path)->abandoned)
 		return 0;
 	err = quic_mp_prepare_path(sk, quic_path_id(path));
 	if (err)

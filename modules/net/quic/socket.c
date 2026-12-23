@@ -2188,7 +2188,7 @@ static int quic_sock_connection_migrate(struct sock *sk, struct sockaddr *addr,
 		return -EPIPE;
 	if (quic_cmp_sk_addr(sk, quic_path_saddr(paths, 0), &a))
 		return -EINVAL;
-	if (paths->disable_saddr_alt)
+	if (paths->disable_saddr_alt || paths->path[0].abandoned)
 		return -EINVAL;
 
 	if (quic_is_establishing(sk)) {
@@ -2543,7 +2543,7 @@ static int quic_sock_set_transport_params_ext(struct sock *sk, u8 *p, u32 len)
 			errcode = QUIC_TRANSPORT_ERROR_VERSION_NEGOTIATION;
 		else if (err == -EACCES)
 			errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
-		quic_outq_transmit_close(sk, 0, errcode);
+		quic_outq_transmit_close(sk, 0, errcode, GFP_KERNEL);
 		return err;
 	}
 
@@ -2795,7 +2795,7 @@ out:
 		quic_outq_update_loss_timer(sk);
 	return 0;
 err:
-	quic_outq_transmit_close(sk, 0, errcode);
+	quic_outq_transmit_close(sk, 0, errcode, GFP_KERNEL);
 	return err;
 }
 

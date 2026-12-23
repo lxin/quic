@@ -125,7 +125,8 @@ void quic_outq_reset_ecn(struct sock *sk, u8 path_id, bool fail);
 
 void quic_outq_list_purge(struct sock *sk, struct list_head *head,
 			  struct quic_stream *stream);
-void quic_outq_transmit_close(struct sock *sk, u16 frame, u32 errcode);
+void quic_outq_transmit_close(struct sock *sk, u16 frame, u32 errcode,
+			      gfp_t gfp);
 void quic_outq_transmit_probe(struct sock *sk, gfp_t gfp);
 void quic_outq_transmit_app_close(struct sock *sk);
 
@@ -142,3 +143,5 @@ u64 quic_outq_wspace(struct sock *sk, struct quic_stream *stream);
 u32 quic_outq_window(struct sock *sk);
 
 void quic_outq_send_acks(struct sock *sk, u8 level, gfp_t gfp);
+
+void quic_outq_path_reroute(struct sock *sk, u8 slot);

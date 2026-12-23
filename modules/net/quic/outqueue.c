@@ -712,7 +712,8 @@ void quic_outq_transmit_probe(struct sock *sk, gfp_t gfp)
 	struct quic_probeinfo info = {};
 	u32 pathmtu;
 
-	if (!quic_is_established(sk))
+	if (!quic_is_established(sk) ||
+	    quic_path(paths, 0)->abandoned)
 		return;
 
 	/* Save the packet number used for confirming the probe via ACK. */
@@ -735,11 +736,11 @@ void quic_outq_transmit_probe(struct sock *sk, gfp_t gfp)
  * keys for, so the peer can process at least one.  Keys of a level are
  * discarded once the peer is known to process the next one.
  */
-void quic_outq_transmit_close(struct sock *sk, u16 frame, u32 errcode)
+void quic_outq_transmit_close(struct sock *sk, u16 frame, u32 errcode,
+			      gfp_t gfp)
 {
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_connection_close c = {};
-	gfp_t gfp = GFP_KERNEL;
 	u8 i;
 
 	if (errcode) {
@@ -785,7 +786,7 @@ void quic_outq_transmit_app_close(struct sock *sk)
 		if (outq->close_errcode < QUIC_TRANSPORT_ERROR_CRYPTO ||
 		    outq->close_errcode > QUIC_TRANSPORT_ERROR_CRYPTO + 0xff)
 			outq->close_errcode = QUIC_TRANSPORT_ERROR_APPLICATION;
-		quic_outq_transmit_close(sk, 0, 0);
+		quic_outq_transmit_close(sk, 0, 0, GFP_KERNEL);
 		return;
 	}
 
@@ -906,6 +907,9 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level, u8 path_id,
 	struct list_head *head;
 	u32 acked = 0;
 	int i;
+
+	if (quic_path(quic_paths(sk), path_id)->abandoned)
+		return;
 
 	/* Confirm a PLPMTUD probe per range. */
 	if (!path_id) {
@@ -1930,11 +1934,63 @@ u32 quic_outq_window(struct sock *sk)
 	struct quic_multipath *mp;
 	u32 i;
 
+	/* Abandoned paths retain recovery state for late ACKs. */
+	if (paths->path[0].abandoned)
+		total = 0;
 	mp = quic_multipath(paths);
 	if (!mp)
 		return total;
 	for (i = 0; i < ARRAY_SIZE(mp->cong); i++)
-		if (mp->cong[i])
+		if (mp->cong[i] && !mp->path[i].abandoned)
 			total += mp->cong[i]->window;
 	return min_t(u64, total, U32_MAX);
+}
+
+void quic_outq_path_reroute(struct sock *sk, u8 slot)
+{
+	struct quic_outqueue *outq = quic_outq(sk);
+	u8 new_slot = quic_mp_ack_path(sk, slot);
+	struct quic_packet_sent *sent, *next;
+	u8 path_id = quic_path_id(slot);
+	struct quic_frame *last[2] = {};
+	struct quic_frame *frame, *tmp;
+	struct quic_pnspace *space;
+
+	space = quic_pnspace(sk, QUIC_CRYPTO_APP, path_id);
+	if (space) {
+		list_for_each_entry_safe(sent, next, &space->sent_list,
+					 space_list) {
+			outq->inflight -= sent->len;
+			space->inflight -= sent->len;
+			quic_outq_psent_retransmit_frames(sk, sent, last);
+
+			list_del(&sent->list);
+			list_del(&sent->space_list);
+			kfree(sent);
+		}
+		space->loss_time = 0;
+		space->pto_count = 0;
+	}
+
+	list_for_each_entry_safe(frame, tmp, &outq->control_list, list) {
+		if ((frame->type == QUIC_FRAME_PATH_CIDS_BLOCKED &&
+		     quic_frame_path_id(frame) == path_id) ||
+		    (quic_frame_path_validating(frame->type) &&
+		     quic_path_id(frame->path) == path_id)) {
+			list_del_init(&frame->list);
+			quic_frame_put(frame);
+			continue;
+		}
+		if (quic_path_id(frame->path) == path_id)
+			frame->path = new_slot;
+	}
+	list_for_each_entry(frame, &outq->stream_list, list)
+		if (frame->path == slot)
+			frame->path = new_slot;
+	list_for_each_entry(frame, &outq->datagram_list, list)
+		if (frame->path == slot)
+			frame->path = new_slot;
+	list_for_each_entry(frame, &outq->transmitted_list, list)
+		if (frame->path == slot)
+			frame->path = new_slot;
 }

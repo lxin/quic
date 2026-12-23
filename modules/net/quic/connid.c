@@ -420,3 +420,26 @@ void quic_conn_id_set_param(struct quic_conn_id_set *id_set,
 {
 	id_set->max_count = p->active_connection_id_limit;
 }
+
+/* Keep the initial DCID as a dead placeholder for header sizing. */
+void quic_conn_id_abandon(struct quic_conn_id_set *id_set, u8 path_id)
+{
+	struct quic_common_conn_id *common, *tmp;
+
+	list_for_each_entry_safe(common, tmp, &id_set->head, list) {
+		if (common->path_id != path_id)
+			continue;
+		if (common == id_set->active) {
+			common->dead = true;
+			continue;
+		}
+		quic_conn_id_del(common);
+	}
+	if (path_id && id_set->path_active)
+		id_set->path_active[path_id] = NULL;
+	id_set->use_count[path_id] = 0;
+	if (!path_id) {
+		id_set->alt = NULL;
+		id_set->count = 0;
+	}
+}

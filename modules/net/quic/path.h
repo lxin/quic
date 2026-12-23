@@ -88,11 +88,13 @@ struct quic_path {
 	u32 ampl_rcvlen;
 	u8 entropy[QUIC_PATH_ENTROPY_LEN]; /* Entropy for PATH_CHALLENGE */
 	u8 probes; /* Number of PATH_CHALLENGE probes sent */
+	u8 cid_waits;
 	u8 ecn_probes; /* U8_MAX after ECN validation fails */
 	u8 ecn_enabled:1;
 	u8 blocked:1;
 	u8 validated:1;
 	u8 used:1;
+	u8 abandoned:1;
 
 	/* Wrapped UDP socket for receiving QUIC */
 	struct quic_udp_sock *udp_sk;
@@ -255,7 +257,7 @@ static inline struct sock *quic_path_usock(struct quic_path_group *paths,
 
 static inline bool quic_path_validate(struct quic_path *path, const u8 *entropy)
 {
-	if (!path->expires ||
+	if (!path->expires || path->abandoned ||
 	    crypto_memneq(path->entropy, entropy, QUIC_PATH_ENTROPY_LEN))
 		return false;
 

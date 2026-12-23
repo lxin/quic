@@ -260,3 +260,5 @@ void quic_conn_id_set_param(struct quic_conn_id_set *id_set,
 			    struct quic_transport_param *p);
 void quic_conn_id_set_init(struct quic_conn_id_set *id_set, bool source);
 void quic_conn_id_set_free(struct quic_conn_id_set *id_set);
+
+void quic_conn_id_abandon(struct quic_conn_id_set *id_set, u8 path_id);

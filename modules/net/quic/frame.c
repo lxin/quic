@@ -1290,6 +1290,10 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 
 	cong = quic_cong(sk, path_id);
 	space = quic_pnspace(sk, level, path_id);
+	/* Parse but ignore ACKs for abandoned paths (RFC 10069, 3.4.3). */
+	if (level == QUIC_CRYPTO_APP &&
+	    quic_path(quic_paths(sk), path_id)->abandoned)
+		space = NULL;
 	if (space && (s64)largest >= space->next_pn) {
 		/* rfc9000#section-13.1:
 		 *
@@ -1468,6 +1472,9 @@ static int quic_frame_new_conn_id_process(struct sock *sk,
 	if (seqno > U32_MAX) /* Valid, but not supported. */
 		return -EINVAL;
 
+	if (quic_path(quic_paths(sk), path_id)->abandoned)
+		return frame->len - len + length + QUIC_CONN_ID_TOKEN_LEN;
+
 	memcpy(dcid.data, p, length);
 	dcid.len = (u8)length;
 	token = p + length;
@@ -1585,6 +1592,9 @@ static int quic_frame_retire_conn_id_process(struct sock *sk,
 	first = quic_conn_id_first_number(id_set, path_id);
 	last = quic_conn_id_last_number(id_set, path_id);
 	if (first == U32_MAX || last == U32_MAX) {
+		/* Ignore late retirements after draining (RFC 10069, 4). */
+		if (quic_path(quic_paths(sk), path_id)->abandoned)
+			goto out;
 		frame->errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
 		return -EINVAL;
 	}
@@ -1598,11 +1608,16 @@ static int quic_frame_retire_conn_id_process(struct sock *sk,
 		frame->errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
 		return -EINVAL;
 	}
+	/* Keep the initial SCID for reordered packets during draining. */
+	if (!path_id && quic_paths(sk)->path[0].abandoned)
+		goto out;
 	if (seqno + 1 + id_set->max_count > U32_MAX)
 		return -EINVAL;
 	conn_id = quic_conn_id_find(id_set, path_id, seqno);
 	if (seqno >= first && conn_id && !quic_conn_id_dead(conn_id)) {
-		if (id_set->use_count[path_id] == 1) {
+		if (id_set->use_count[path_id] == 1 &&
+		    (!path_id ||
+		     !quic_path(quic_paths(sk), path_id)->abandoned)) {
 			/* Retiring the last active Connection ID is a
 			 * PROTOCOL_VIOLATION.
 			 */
@@ -1617,13 +1632,16 @@ static int quic_frame_retire_conn_id_process(struct sock *sk,
 		info.prior_to = first;
 		info.path_id = path_id;
 		conn_id = quic_conn_id_active(id_set, path_id);
+		if (!conn_id) /* Last CID of an abandoned path. */
+			goto out;
 		info.active = quic_conn_id_number(conn_id);
 		quic_inq_event_recv(sk, QUIC_EVENT_CONNECTION_ID, &info,
 				    sizeof(info), gfp);
 	}
 
 	/* Skip the issuance limit check when no replacement is needed. */
-	if (id_set->use_count[path_id] >= id_set->max_count)
+	if (quic_path(quic_paths(sk), path_id)->abandoned ||
+	    id_set->use_count[path_id] >= id_set->max_count)
 		goto out;
 
 	/* Bound unacked NEW_CONNECTION_ID frames a flooding peer can force. */
@@ -1763,6 +1781,8 @@ static int quic_frame_path_challenge_process(struct sock *sk,
 	 * The recipient of this frame MUST generate a PATH_RESPONSE frame
 	 * containing the same Data value.
 	 */
+	if (quic_path(quic_paths(sk), quic_path_id(frame->path))->abandoned)
+		goto out;
 
 	/* Keep at most one unsent PATH_RESPONSE per path. */
 	pos = quic_outq_control_find(sk, QUIC_FRAME_PATH_RESPONSE, frame->path);
@@ -1785,6 +1805,7 @@ static int quic_frame_path_challenge_process(struct sock *sk,
 		quic_mp_recv_challenge(sk, frame->path, gfp);
 	}
 
+out:
 	len -= QUIC_PATH_ENTROPY_LEN;
 	return (int)(frame->len - len);
 }
