@@ -272,3 +272,7 @@ int quic_request_sock_backlog_tail(struct sock *sk,
 void quic_request_sock_enqueue(struct sock *sk, struct quic_request_sock *req);
 struct quic_request_sock *quic_request_sock_lookup(struct sock *sk);
 bool quic_sk_rmem_schedule(struct sock *sk, int size);
+
+struct sock *quic_sock_lookup_pmtu(struct sk_buff *skb, union quic_addr *sa,
+				   union quic_addr *da, struct sock *usk,
+				   u8 *path);

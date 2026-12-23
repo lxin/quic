@@ -260,19 +260,48 @@ static int quic_packet_get_token(struct quic_data *token, u8 **pp, u32 *plen)
 	return 0;
 }
 
-/* Process PMTU reduction event on a QUIC socket. */
-void quic_packet_rcv_err_pmtu(struct sock *sk)
+static bool quic_packet_pmtu_match(struct sock *sk, u8 slot,
+				   struct quic_pmtu_info *mtu)
+{
+	struct quic_path *path = quic_slot(quic_paths(sk), slot);
+
+	return path->daddr.v4.sin_port &&
+	       quic_cmp_sk_addr(sk, &path->saddr, &mtu->saddr) &&
+	       quic_cmp_sk_addr(sk, &path->daddr, &mtu->daddr);
+}
+
+static void quic_packet_apply_pmtu(struct sock *sk, u8 slot,
+				   struct quic_pmtu_info *mtu)
 {
 	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_packet *packet = quic_packet(sk);
 	u32 pathmtu, info, taglen;
+	struct quic_path *path;
 	struct dst_entry *dst;
 	bool reset_timer;
 
-	if (quic_is_closed(sk))
+	info = min_t(u32, mtu->mtu_info, QUIC_PATH_MAX_PMTU);
+	mtu->mtu_info = 0;
+	/* Backlog processing may have swapped paths 0 and 1. */
+	if (!quic_packet_pmtu_match(sk, slot, mtu)) {
+		if (slot > 1 || !quic_packet_pmtu_match(sk, !slot, mtu))
+			return;
+		slot = !slot;
+	}
+	if (slot) {
+		path = quic_slot(paths, slot);
+		if (!path->pmtu || info < path->pmtu ||
+		    time_after(jiffies, path->pmtu_stamp +
+			       QUIC_PATH_MTU_EXPIRES)) {
+			path->pmtu = info;
+			path->pmtu_stamp = jiffies;
+		}
+		if (slot > 1) {
+			pathmtu = path->pmtu - quic_encap_len(&path->daddr);
+			quic_packet_mss_update(sk, pathmtu, quic_path_id(slot));
+		}
 		return;
-
-	info = min_t(u32, paths->mtu_info, QUIC_PATH_MAX_PMTU);
+	}
 	/* If PLPMTUD is not enabled, update MSS using route and ICMP info. */
 	if (!paths->plpmtud_interval) {
 		/* Ensure path 0 has a cached dst for update_pmtu(). */
@@ -298,7 +327,7 @@ void quic_packet_rcv_err_pmtu(struct sock *sk)
 	 */
 	packet->level = QUIC_CRYPTO_APP;
 	taglen = quic_packet_taglen(packet);
-	info = info - packet->hlen - taglen;
+	info = info - quic_encap_len(quic_path_daddr(paths, 0)) - taglen;
 	pathmtu = quic_path_pl_toobig(paths, info, &reset_timer);
 	if (reset_timer)
 		quic_timer_reset(sk, QUIC_TIMER_PMTU, paths->plpmtud_interval);
@@ -306,10 +335,31 @@ void quic_packet_rcv_err_pmtu(struct sock *sk)
 		quic_packet_mss_update(sk, pathmtu + taglen, 0);
 }
 
+/* Process PMTU reduction event on a QUIC socket. */
+void quic_packet_rcv_err_pmtu(struct sock *sk)
+{
+	struct quic_path_group *paths = quic_paths(sk);
+	struct quic_pmtu_info *mtu;
+	u8 slot;
+
+	if (quic_is_closed(sk))
+		return;
+
+	for (slot = 0; slot < QUIC_PATH_SLOTS; slot++) {
+		if (slot >= 2 && !quic_multipath(paths))
+			break;
+		mtu = quic_path_mtu_info(paths, slot);
+		if (mtu->mtu_info)
+			quic_packet_apply_pmtu(sk, slot, mtu);
+	}
+}
+
 /* Handle ICMP Toobig packet and update QUIC socket path MTU. */
 static int quic_packet_rcv_err(struct sock *sk, struct sk_buff *skb)
 {
 	union quic_addr daddr, saddr;
+	struct sock *usk = sk;
+	u8 slot = 0;
 	u32 info;
 
 	/* ICMP embeds the original outgoing QUIC packet, so saddr/daddr are
@@ -317,7 +367,9 @@ static int quic_packet_rcv_err(struct sock *sk, struct sk_buff *skb)
 	 * lookup is possible in this case.
 	 */
 	quic_get_msg_addrs(skb, &daddr, &saddr);
-	sk = quic_sock_lookup(skb, &saddr, &daddr, sk, NULL);
+	sk = quic_sock_lookup(skb, &saddr, &daddr, usk, NULL);
+	if (!sk)
+		sk = quic_sock_lookup_pmtu(skb, &saddr, &daddr, usk, &slot);
 	if (!sk)
 		return -ENOENT;
 
@@ -334,7 +386,7 @@ static int quic_packet_rcv_err(struct sock *sk, struct sk_buff *skb)
 
 	/* Success: update socket path MTU info. */
 	bh_lock_sock(sk);
-	quic_paths(sk)->mtu_info = info;
+	quic_path_save_mtu(quic_paths(sk), slot, &saddr, &daddr, info);
 	if (sock_owned_by_user(sk)) {
 		/* Socket locked by userspace. Defer MTU processing via
 		 * release_cb. Hold socket reference to prevent it being
@@ -2911,11 +2963,17 @@ int quic_packet_route(struct sock *sk)
 	if (err < 0)
 		return err;
 
+	if (packet->path && sa->v4.sin_port && !path->pmtu_entry &&
+	    !quic_is_listen(sk))
+		quic_pmtu_sock_update(paths, packet->path, sk);
 	if (!packet->path && __sk_dst_get(sk) != path->dst)
 		sk_dst_set(sk, dst_clone(path->dst));
 	packet->hlen = quic_encap_len(da);
 	pmtu = clamp(dst_mtu(path->dst),
 		     QUIC_PATH_MIN_PMTU, QUIC_PATH_MAX_PMTU);
+	if (path->pmtu &&
+	    time_before(jiffies, path->pmtu_stamp + QUIC_PATH_MTU_EXPIRES))
+		pmtu = min(pmtu, path->pmtu);
 	/* The migration probe shares path 0's controller. Do not replace
 	 * its validated MSS until the alternate path is promoted.
 	 */

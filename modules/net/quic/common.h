@@ -223,3 +223,5 @@ int quic_data_append(struct quic_data *to, u8 *data, u32 len, gfp_t gfp);
 int quic_data_dup(struct quic_data *to, u8 *data, u32 len, gfp_t gfp);
 bool quic_data_match(struct quic_data *d1, struct quic_data *d2);
 bool quic_data_has(struct quic_data *d1, struct quic_data *d2);
+
+struct quic_shash_head *quic_pmtu_head(u32 hash);

@@ -3378,3 +3378,90 @@ struct proto quicv6_prot = {
 	.per_cpu_fw_alloc	=  &quic_memory_per_cpu_fw_alloc,
 	.sockets_allocated	=  &quic_sockets_allocated,
 };
+
+static bool quic_sock_match_pmtu(struct sock *sk, struct sock *usk,
+				 union quic_addr *sa, union quic_addr *da,
+				 u8 path)
+{
+	struct quic_path_group *paths = quic_paths(sk);
+	union quic_addr *path_sa, *path_da;
+	struct sock *pusk;
+	unsigned int seq;
+	bool match;
+
+	do {
+		seq = read_seqcount_begin(&paths->path_seq);
+		pusk = quic_path_usock(paths, path);
+		if (!pusk)
+			pusk = quic_path_usock(paths, 0);
+		path_sa = quic_path_saddr(paths, path);
+		path_da = quic_path_daddr(paths, path);
+		match = pusk == usk && quic_cmp_sk_addr(sk, path_sa, sa) &&
+			quic_cmp_sk_addr(sk, path_da, da);
+	} while (read_seqcount_retry(&paths->path_seq, seq));
+	return match;
+}
+
+void quic_pmtu_sock_update(struct quic_path_group *paths, u8 slot,
+			   struct sock *sk)
+{
+	struct quic_pmtu_entry *entry;
+	struct quic_shash_head *head;
+	struct quic_path *path;
+
+	if (!slot)
+		return;
+
+	path = quic_slot(paths, slot);
+	entry = path->pmtu_entry;
+	if (sk) {
+		if (entry)
+			return;
+		entry = kmalloc_obj(*entry, GFP_ATOMIC);
+		if (!entry)
+			return;
+		entry->sk = sk;
+		entry->slot = slot;
+		entry->hash = quic_sock_hash(sock_net(sk), &path->saddr,
+					     &path->daddr);
+	} else if (!entry) {
+		return;
+	}
+
+	head = quic_pmtu_head(entry->hash);
+	spin_lock_bh(&head->lock);
+	if (sk)
+		hlist_nulls_add_head_rcu(&entry->node, &head->head);
+	else
+		hlist_nulls_del_rcu(&entry->node);
+	spin_unlock_bh(&head->lock);
+
+	path->pmtu_entry = sk ? entry : NULL;
+	if (!sk)
+		kfree_rcu(entry, rcu);
+}
+
+struct sock *quic_sock_lookup_pmtu(struct sk_buff *skb, union quic_addr *sa,
+				   union quic_addr *da, struct sock *usk,
+				   u8 *path)
+{
+	struct hlist_nulls_node *node;
+	struct quic_pmtu_entry *entry;
+	struct quic_shash_head *head;
+	struct sock *sk = NULL;
+
+	head = quic_pmtu_head(quic_sock_hash(sock_net(usk), sa, da));
+	rcu_read_lock();
+	hlist_nulls_for_each_entry_rcu(entry, node, &head->head, node) {
+		sk = entry->sk;
+		if (quic_sock_match_pmtu(sk, usk, sa, da, entry->slot)) {
+			*path = entry->slot;
+			break;
+		}
+		sk = NULL;
+	}
+	if (sk && unlikely(!refcount_inc_not_zero(&sk->sk_refcnt)))
+		sk = NULL;
+	rcu_read_unlock();
+	return sk;
+}

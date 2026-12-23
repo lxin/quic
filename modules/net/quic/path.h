@@ -10,6 +10,7 @@
 
 #define QUIC_PATH_MIN_PMTU	1200U
 #define QUIC_PATH_MAX_PMTU	65535U
+#define QUIC_PATH_MTU_EXPIRES	(10 * 60 * HZ)
 
 #define QUIC_PATH_ENTROPY_LEN	8
 /* Path 0 needs an extra slot (slot 1) for connection migration. */
@@ -55,12 +56,30 @@ struct quic_udp_sock {
 	struct sock *sk; /* Underlying UDP tunnel socket */
 };
 
+/* ICMP can arrive while the backlog swaps the active and alternate paths. */
+struct quic_pmtu_info {
+	union quic_addr saddr;
+	union quic_addr daddr;
+	u32 mtu_info; /* PMTU value from received ICMP, pending apply */
+};
+
+struct quic_pmtu_entry {
+	struct hlist_nulls_node	node;
+	struct rcu_head		rcu;
+	struct sock		*sk;
+	u32 hash;
+	u8 slot;
+};
+
 struct quic_path {
 	union quic_addr daddr; /* Destination address */
 	union quic_addr saddr; /* Source address */
 	struct flowi fl;       /* Cached route for this path */
+	struct quic_pmtu_entry *pmtu_entry;
 	struct dst_entry *dst;
 	u32 dst_cookie;
+	u32 pmtu;
+	unsigned long pmtu_stamp;
 
 	/* Wrapped UDP socket for receiving QUIC */
 	struct quic_udp_sock *udp_sk;
@@ -71,6 +90,7 @@ struct quic_path {
 
 struct quic_multipath {
 	struct quic_path path[QUIC_PATH_SLOTS - 2];
+	struct quic_pmtu_info mtu[QUIC_PATH_SLOTS - 2];
 };
 
 struct quic_path_group {
@@ -97,7 +117,7 @@ struct quic_path_group {
 		u8 probe_count; /* Retry count for current probe_size */
 		u8 state;       /* Probe state machine (rfc8899#section-5.2) */
 	} pl;
-	u32 mtu_info; /* PMTU value from received ICMP, pending apply */
+	struct quic_pmtu_info mtu[2];
 	u32 route_mtu;/* Last route MTU on path 0 */
 
 	u32 plpmtud_interval;   /* Time interval for the PLPMTUD probe timer */
@@ -160,13 +180,18 @@ static inline void quic_path_seq_end(struct quic_path_group *paths)
 	local_bh_enable();
 }
 
+void quic_pmtu_sock_update(struct quic_path_group *paths, u8 slot,
+			   struct sock *sk);
+
 static inline void quic_path_set_saddr(struct quic_path_group *paths, u8 path,
 				       union quic_addr *addr)
 {
 	struct quic_path *p = quic_slot(paths, path);
 
+	quic_pmtu_sock_update(paths, path, NULL);
 	dst_release(p->dst);
 	p->dst = NULL;
+	p->pmtu = 0;
 	quic_path_seq_begin(paths);
 	memcpy(&p->saddr, addr, sizeof(*addr));
 	quic_path_seq_end(paths);
@@ -183,8 +208,10 @@ static inline void quic_path_set_daddr(struct quic_path_group *paths, u8 path,
 {
 	struct quic_path *p = quic_slot(paths, path);
 
+	quic_pmtu_sock_update(paths, path, NULL);
 	dst_release(p->dst);
 	p->dst = NULL;
+	p->pmtu = 0;
 	quic_path_seq_begin(paths);
 	memcpy(&p->daddr, addr, sizeof(*addr));
 	quic_path_seq_end(paths);
@@ -248,3 +275,35 @@ void quic_path_set_param(struct quic_path_group *paths,
 bool quic_path_pl_confirm(struct quic_path_group *paths,
 			  s64 largest, s64 smallest);
 void quic_path_pl_reset(struct quic_path_group *paths);
+
+static inline struct quic_pmtu_info *
+quic_path_mtu_info(struct quic_path_group *paths, u8 slot)
+{
+	if (slot < 2)
+		return &paths->mtu[slot];
+	return &quic_multipath(paths)->mtu[slot - 2];
+}
+
+static inline void quic_path_save_mtu(struct quic_path_group *paths, u8 slot,
+				      union quic_addr *sa, union quic_addr *da,
+				      u32 info)
+{
+	struct quic_pmtu_info *mtu = quic_path_mtu_info(paths, slot);
+	struct quic_pmtu_info *cur;
+	u8 i;
+
+	/* Migration can move the same tuple between slots 0 and 1. */
+	for (i = 0; i < (slot < 2 ? 2 : 1); i++) {
+		cur = i ? &paths->mtu[!slot] : mtu;
+		if (cur->mtu_info && !memcmp(&cur->saddr, sa, sizeof(*sa)) &&
+		    !memcmp(&cur->daddr, da, sizeof(*da))) {
+			cur->mtu_info = min(cur->mtu_info, info);
+			return;
+		}
+		if (!cur->mtu_info && mtu->mtu_info)
+			mtu = cur;
+	}
+	mtu->saddr = *sa;
+	mtu->daddr = *da;
+	mtu->mtu_info = info;
+}

@@ -32,6 +32,7 @@ struct quic_hashinfo {
 	struct quic_shash_table shash; /* Source connection ID hashtable */
 	struct quic_shash_table lhash; /* Listening sock hashtable */
 	struct quic_shash_table chash; /* Connection sock hashtable */
+	struct quic_shash_table phash; /* PMTU lookup by path addresses */
 	struct quic_uhash_table uhash; /* UDP sock hashtable */
 };
 
@@ -111,6 +112,7 @@ void quic_hash_tables_destroy(void)
 	vfree(quic_hashinfo.shash.hash);
 	vfree(quic_hashinfo.lhash.hash);
 	vfree(quic_hashinfo.chash.hash);
+	vfree(quic_hashinfo.phash.hash);
 	vfree(quic_hashinfo.uhash.hash);
 }
 
@@ -171,6 +173,9 @@ int quic_hash_tables_init(void)
 	if (err)
 		goto err;
 	err = quic_shash_table_init(&quic_hashinfo.chash, size);
+	if (err)
+		goto err;
+	err = quic_shash_table_init(&quic_hashinfo.phash, size);
 	if (err)
 		goto err;
 	err = quic_uhash_table_init(&quic_hashinfo.uhash, size);
@@ -569,4 +574,9 @@ int quic_data_from_string(struct quic_data *to, u8 *from, u32 len)
 		to->len += d.len + 1;
 	}
 	return 0;
+}
+
+struct quic_shash_head *quic_pmtu_head(u32 hash)
+{
+	return &quic_hashinfo.phash.hash[hash];
 }

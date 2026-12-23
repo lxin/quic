@@ -2315,6 +2315,7 @@ static int quic_frame_path_response_process(struct sock *sk,
 	 */
 	sk->sk_prot->unhash(sk);
 	quic_path_swap(paths);
+	quic_pmtu_sock_update(paths, 1, sk);
 	sa = quic_path_saddr(paths, 0);
 	da = quic_path_daddr(paths, 0);
 	quic_set_sk_addr(sk, sa, true);
