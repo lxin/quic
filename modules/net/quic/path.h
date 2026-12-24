@@ -54,6 +54,7 @@ struct quic_udp_sock {
 	int bind_ifindex;
 	refcount_t refcnt;
 	struct sock *sk; /* Underlying UDP tunnel socket */
+	struct kcov_common_handle_id kcov_handle;
 };
 
 struct quic_path {
