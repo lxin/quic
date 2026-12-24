@@ -2273,6 +2273,21 @@ out:
 	return (int)(frame->len - len);
 }
 
+/* Return if an IP address, and not only a port, changed with the last swap. */
+static bool quic_frame_path_ip_changed(struct sock *sk)
+{
+	struct quic_path_group *paths = quic_paths(sk);
+	union quic_addr *sa = quic_path_saddr(paths, 0);
+	union quic_addr *da = quic_path_daddr(paths, 0);
+	union quic_addr old_sa = *quic_path_saddr(paths, 1);
+	union quic_addr old_da = *quic_path_daddr(paths, 1);
+
+	old_sa.v4.sin_port = sa->v4.sin_port;
+	old_da.v4.sin_port = da->v4.sin_port;
+	return !quic_cmp_sk_addr(sk, &old_sa, sa) ||
+	       !quic_cmp_sk_addr(sk, &old_da, da);
+}
+
 static int quic_frame_path_response_process(struct sock *sk,
 					    struct quic_frame *frame, u16 type,
 					    gfp_t gfp)
@@ -2324,6 +2339,12 @@ static int quic_frame_path_response_process(struct sock *sk,
 	__sk_dst_reset(sk);
 	quic_outq_update_path(sk);
 	quic_conn_id_swap_active(quic_dest(sk));
+
+	/* rfc9000#section-9.4: reset the congestion controller and the RTT
+	 * estimator, unless only a port changed, as with NAT rebinding.
+	 */
+	if (quic_frame_path_ip_changed(sk))
+		quic_outq_reset_cong(sk);
 
 out:
 	len -= 8;

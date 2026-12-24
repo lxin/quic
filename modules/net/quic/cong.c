@@ -639,6 +639,28 @@ void quic_cong_set_srtt(struct quic_cong *cong, u32 srtt)
 }
 EXPORT_SYMBOL_GPL(quic_cong_set_srtt);
 
+/* Restart from the initial window and RTT, keeping the configuration. */
+void quic_cong_reset(struct quic_cong *cong, u64 time)
+{
+	u32 mss = cong->mss;
+
+	quic_cong_set_algo(cong, cong->algo);
+	quic_cong_set_srtt(cong, cong->initial_srtt);
+	cong->min_rtt_valid = 0;
+	cong->first_rtt_time = 0;
+	cong->pc_start_time = 0;
+	cong->pc_detected = 0;
+	cong->pacing_rate = 0;
+	cong->pacing_time = 0;
+
+	/* Ignore ACKs, losses and ECN-CE marks of packets sent before. */
+	cong->recovery_time = time;
+
+	cong->window = 0;
+	cong->mss = 0;
+	quic_cong_set_mss(cong, mss); /* Set the initial window. */
+}
+
 void quic_cong_init(struct quic_cong *cong)
 {
 	cong->max_ack_delay = QUIC_DEF_ACK_DELAY;

@@ -120,6 +120,7 @@ void quic_outq_update_loss_timer(struct sock *sk);
 struct quic_frame *quic_outq_control_find(struct sock *sk, u16 type, u8 path);
 void quic_outq_space_discard(struct sock *sk, u8 level, gfp_t gfp);
 void quic_outq_reset_ecn(struct sock *sk, bool fail);
+void quic_outq_reset_cong(struct sock *sk);
 
 void quic_outq_list_purge(struct sock *sk, struct list_head *head,
 			  struct quic_stream *stream);
