@@ -535,7 +535,8 @@ static struct quic_smsg *quic_smsg_create(uint8_t level,
 		return NULL;
 
 	memset(smsg, 0, sizeof(*smsg));
-	memcpy(smsg->data, data, datalen);
+	if (datalen)
+		memcpy(smsg->data, data, datalen);
 
 	smsg->iov.iov_base = smsg->data;
 	smsg->iov.iov_len = datalen;
@@ -630,7 +631,10 @@ err:
 
 static void quic_prepare_rmsg(struct quic_rmsg *rmsg)
 {
+	uint8_t level = rmsg->level;
+
 	gnutls_memset(rmsg, 0, sizeof(*rmsg));
+	rmsg->level = level; /* Keep the last level for the ACK request. */
 
 	rmsg->iov.iov_base = rmsg->data;
 	rmsg->iov.iov_len = sizeof(rmsg->data);
@@ -800,6 +804,12 @@ static int quic_handshake_sendmsg_process(struct quic_handshake_ctx *ctx)
 	struct quic_smsg *smsg = ctx->send_list;
 	ssize_t slen = s->retval;
 
+	/* An empty message only asks for an ACK: ignore its errors, a dead
+	 * connection is reported by the next recvmsg().
+	 */
+	if (slen < 0 && !smsg->iov.iov_len)
+		slen = 0;
+
 	if (slen < 0) {
 		quic_log_error("socket sendmsg(%u, %u) error %zd",
 			       smsg->iov.iov_len,
@@ -825,9 +835,21 @@ static int quic_handshake_recvmsg_process(struct quic_handshake_ctx *ctx)
 	struct quic_handshake_step_recvmsg *s = &ctx->next_step.step.s_recvmsg;
 	struct quic_rmsg *rmsg = &ctx->rmsg;
 	ssize_t rlen = s->retval;
+	struct quic_smsg *smsg;
 	int ret;
 
 	if (rlen < 0) {
+		if (rlen == -EAGAIN || rlen == -EWOULDBLOCK) {
+			/* TLS needs more data: ask for the pending ACK. */
+			smsg = quic_smsg_create(rmsg->level, NULL, 0);
+			if (!smsg) {
+				quic_log_error("msg create error %d", ENOMEM);
+				return -ENOMEM;
+			}
+			quic_smsg_append_list(ctx, smsg);
+			return 0;
+		}
+
 		quic_log_error("socket recvmsg(%u) error %zd",
 			       rmsg->iov.iov_len,
 			       rlen);
@@ -930,6 +952,7 @@ int quic_handshake(gnutls_session_t session)
 {
 	int ret, sockfd = gnutls_transport_get_int(session);
 	struct quic_handshake_step *step = NULL;
+	uint8_t need_ack = 0;
 
 	ret = quic_handshake_init(session, &step);
 	if (ret != 0)
@@ -944,7 +967,8 @@ int quic_handshake(gnutls_session_t session)
 			rlen = recvmsg(sockfd, s->msg, s->flags);
 			if (rlen == -1 && errno == EINTR)
 				continue;
-			if (rlen == -1 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+			if (rlen == -1 && (errno == EAGAIN || errno == EWOULDBLOCK) &&
+			    !need_ack) {
 				struct pollfd pfd = {
 					.fd = sockfd,
 					.events = POLLIN,
@@ -963,6 +987,7 @@ int quic_handshake(gnutls_session_t session)
 			if (rlen == -1)
 				rlen = -errno;
 
+			need_ack = 1;
 			s->retval = rlen;
 			ret = quic_handshake_step(session, &step);
 			if (ret)
@@ -996,6 +1021,7 @@ int quic_handshake(gnutls_session_t session)
 			if (slen == -1)
 				slen = -errno;
 
+			need_ack = 0;
 			s->retval = slen;
 			ret = quic_handshake_step(session, &step);
 			if (ret)

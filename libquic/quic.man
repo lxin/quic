@@ -575,6 +575,9 @@ The callers needs to do the work described by the step
 return value of the syscall if it's greater or equal to zero,
 or set it to -errno on failure. Note `EINTR`, `EAGAIN` and `EWOULDBLOCK`
 should never be set, instead the operation should be retried by the caller.
+The only exception is a recvmsg(2) step that fails with `EAGAIN` after data
+was received and nothing was sent since: -EAGAIN may be set once to have a
+pending ACK sent, before waiting for more data.
 
 When the step work is done the caller needs to pass
 `struct quic_handshake_step` pointer reference back to `quic_handshake_step()`.
