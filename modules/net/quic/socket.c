@@ -2697,6 +2697,7 @@ static int quic_sock_set_crypto_secret(struct sock *sk, void *kopt, u32 len)
 		return 0;
 done:
 	/* Both send and receive keys are ready; handshake complete. */
+	errcode = QUIC_TRANSPORT_ERROR_INTERNAL;
 	if (!quic_is_serv(sk)) {
 		/* Userspace may set app crypto secret before sending handshake
 		 * crypto data. Cork app-level frames if no handshake data has
@@ -2738,7 +2739,6 @@ done:
 	if (paths->pref_addr && quic_path_bind(sk, paths, 1))
 		paths->pref_addr = 0; /* Ignore preferred address. */
 
-	errcode = QUIC_TRANSPORT_ERROR_INTERNAL;
 	/* Send NEW_TOKEN and HANDSHAKE_DONE frames (server only). */
 	err = quic_outq_transmit_frame(sk, QUIC_FRAME_NEW_TOKEN, NULL, 0, true,
 				       gfp);
