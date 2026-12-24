@@ -588,8 +588,10 @@ static int quic_v6_get_sk_addr(struct socket *sock, struct sockaddr *uaddr,
 static void quic_v4_set_sk_addr(struct sock *sk, union quic_addr *a, bool src)
 {
 	if (src) {
+		inet_sk(sk)->inet_num = ntohs(a->v4.sin_port);
 		inet_sk(sk)->inet_sport = a->v4.sin_port;
 		inet_sk(sk)->inet_saddr = a->v4.sin_addr.s_addr;
+		inet_sk(sk)->inet_rcv_saddr = a->v4.sin_addr.s_addr;
 	} else {
 		inet_sk(sk)->inet_dport = a->v4.sin_port;
 		inet_sk(sk)->inet_daddr = a->v4.sin_addr.s_addr;
@@ -611,11 +613,14 @@ static void quic_v6_copy_sk_addr(struct in6_addr *skaddr, union quic_addr *a)
 static void quic_v6_set_sk_addr(struct sock *sk, union quic_addr *a, bool src)
 {
 	if (src) {
+		inet_sk(sk)->inet_num = ntohs(a->v4.sin_port);
 		inet_sk(sk)->inet_sport = a->v4.sin_port;
 		quic_v6_copy_sk_addr(&sk->sk_v6_rcv_saddr, a);
+		inet6_sk(sk)->saddr = sk->sk_v6_rcv_saddr;
 	} else {
 		inet_sk(sk)->inet_dport = a->v4.sin_port;
 		quic_v6_copy_sk_addr(&sk->sk_v6_daddr, a);
+		inet6_sk(sk)->daddr = sk->sk_v6_daddr;
 	}
 }
 
