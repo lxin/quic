@@ -1761,21 +1761,24 @@ static int quic_packet_handshake_process(struct sock *sk, struct sk_buff *skb,
 	WARN_ON_ONCE(!skb_set_owner_sk_safe(skb, sk));
 	sock_rps_save_rxhash(sk, skb);
 
+	/* rfc9000#section-8.1: count the whole datagram, also if its packets
+	 * are discarded, but not again when it is processed later.
+	 */
+	if (!paths->validated && !cb->counted) {
+		paths->ampl_rcvlen += skb->len;
+		cb->counted = 1;
+	}
+
 	/* Loop to handle each QUIC packet in this coalesced packet. */
 	while (skb->len > 0) {
 		if (quic_hshdr(skb)->form == QUIC_PACKET_FORM_SHORT) {
-			/* If DCID doesn't match treat as padding, and increase
-			 * anti-amplification credit if path isn't validated.
-			 */
+			/* If DCID doesn't match treat as padding. */
 			conn_id = &packet->dcid;
 			if (skb->len < QUIC_HLEN + QUIC_CONN_ID_DEF_LEN ||
 			    conn_id->len != QUIC_CONN_ID_DEF_LEN ||
 			    memcmp(conn_id->data, skb->data + QUIC_HLEN,
-				   conn_id->len)) {
-				if (!paths->validated)
-					paths->ampl_rcvlen += skb->len;
+				   conn_id->len))
 				break;
-			}
 			/* Handle short-header packet via
 			 * quic_packet_app_process().
 			 */
@@ -1888,12 +1891,7 @@ static int quic_packet_handshake_process(struct sock *sk, struct sk_buff *skb,
 		 */
 		quic_pnspace_inc_ecn_local(space, quic_get_msg_ecn(skb));
 
-		if (paths->validated)
-			goto skip;
-
-		/* Increase anti-amplification credit if not validated. */
-		paths->ampl_rcvlen += cb->number_offset + cb->length;
-		if (cb->level == QUIC_CRYPTO_HANDSHAKE) {
+		if (!paths->validated && cb->level == QUIC_CRYPTO_HANDSHAKE) {
 			/* paths->validated is role-specific: a server
 			 * validates the client's address by processing
 			 * a Handshake packet (rfc9000#section-8.1); a
