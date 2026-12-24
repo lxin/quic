@@ -26,6 +26,21 @@
 
 #include "netinet/quic.h"
 
+/* rfc9001#section-8.1: close with no_application_protocol if the server
+ * selects no ALPN.  GnuTLS does not enforce GNUTLS_ALPN_MANDATORY on the
+ * client side.
+ */
+static int quic_client_alpn_check(gnutls_session_t session, unsigned int htype,
+				  unsigned int when, unsigned int incoming,
+				  const gnutls_datum_t *msg)
+{
+	gnutls_datum_t alpn;
+
+	if (incoming && gnutls_alpn_get_selected_protocol(session, &alpn))
+		return GNUTLS_E_NO_APPLICATION_PROTOCOL;
+	return 0;
+}
+
 static int quic_client_psk_handshake(int sockfd, const char *identity,
 				     const gnutls_datum_t *key, const char *alpns)
 {
@@ -57,6 +72,10 @@ static int quic_client_psk_handshake(int sockfd, const char *identity,
 		ret = quic_session_set_alpn(session, alpns, strlen(alpns));
 		if (ret)
 			goto err_session;
+		gnutls_handshake_set_hook_function(session,
+						   GNUTLS_HANDSHAKE_ENCRYPTED_EXTENSIONS,
+						   GNUTLS_HOOK_POST,
+						   quic_client_alpn_check);
 	}
 
 	gnutls_transport_set_int(session, sockfd);
@@ -108,6 +127,10 @@ static int quic_client_x509_handshake(int sockfd, const char *alpns, const char 
 		ret = quic_session_set_alpn(session, alpns, strlen(alpns));
 		if (ret)
 			goto err_session;
+		gnutls_handshake_set_hook_function(session,
+						   GNUTLS_HANDSHAKE_ENCRYPTED_EXTENSIONS,
+						   GNUTLS_HOOK_POST,
+						   quic_client_alpn_check);
 	}
 
 	if (host) {
