@@ -1282,8 +1282,16 @@ static int quic_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
 		}
 		crypto = quic_crypto(sk, level);
 		if (!msg_len) {
-			err = -EMSGSIZE;
-			goto err;
+			if (!crypto->send_ready) {
+				err = -EINVAL;
+				goto err;
+			}
+			/* TLS needs more data before it can reply: send the
+			 * pending ACK now (rfc9000#section-13.2.1).
+			 */
+			if (quic_pnspace(sk, level)->need_sack)
+				quic_outq_transmit(sk, gfp);
+			goto out;
 		}
 
 		/* Prepare the message info used by the frame creator. */
