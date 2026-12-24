@@ -112,7 +112,7 @@ static int quic_packet_get_long_header(struct quic_conn_id *dcid,
 
 	if (!quic_get_int(pp, plen, &v, QUIC_VERSION_LEN))
 		return -EINVAL;
-	if (version)
+	if (version) /* Set even if a connection ID is invalid. */
 		*version = v;
 
 	err = quic_packet_get_connid(dcid, pp, plen);
@@ -568,8 +568,8 @@ static struct sock *quic_packet_get_sock(struct sk_buff *skb, struct sock *usk)
 	struct net *net = sock_net(usk);
 	union quic_addr daddr, saddr;
 	struct quic_data alpns = {};
+	u32 len = skb->len, version = 0;
 	struct sock *sk = NULL;
-	u32 len = skb->len;
 	u8 *p = skb->data;
 	int err;
 
@@ -607,9 +607,14 @@ static struct sock *quic_packet_get_sock(struct sk_buff *skb, struct sock *usk)
 	}
 
 	/* Long header path. */
-	err = quic_packet_get_long_header(&dcid, NULL, NULL, &p, &len);
-	if (err)
-		return ERR_PTR(err);
+	err = quic_packet_get_long_header(&dcid, NULL, &version, &p, &len);
+	if (err) {
+		if (!version || quic_packet_compatible_versions(version))
+			return ERR_PTR(err);
+		/* The listener may send a Version Negotiation packet. */
+		quic_get_msg_addrs(skb, &daddr, &saddr);
+		goto listen;
+	}
 	/* Fast path: look up QUIC connection by parsed DCID. */
 	conn_id = quic_conn_id_lookup(net, dcid.data, dcid.len);
 	if (conn_id) {
@@ -624,6 +629,7 @@ static struct sock *quic_packet_get_sock(struct sk_buff *skb, struct sock *usk)
 	sk = quic_sock_lookup(skb, &daddr, &saddr, usk, &dcid);
 	if (sk)
 		return sk;
+listen:
 	/* Final fallback: listener socket lookup
 	 * (Used for receiving the first Client Initial packet).
 	 */
@@ -798,16 +804,30 @@ static int quic_packet_retry_create_and_xmit(struct sock *sk)
  * contains a version that is not supported by the server. It is only sent by
  * servers.
  */
-static int quic_packet_version_create_and_xmit(struct sock *sk, gfp_t gfp)
+static int quic_packet_version_create_and_xmit(struct sock *sk,
+					       struct sk_buff *req, gfp_t gfp)
 {
+	u8 *dcid, *scid, *p = req->data + QUIC_HLEN + QUIC_VERSION_LEN;
+	u32 len = req->len - QUIC_HLEN - QUIC_VERSION_LEN, hlen, i;
 	struct quic_packet *packet = quic_packet(sk);
 	union quic_addr *da = &packet->saddr;
 	struct quichshdr *hdr;
 	struct sk_buff *skb;
-	u32 len, hlen, i;
 	struct flowi fl;
+	u64 dlen, slen;
 	int err;
-	u8 *p;
+
+	/* rfc9000#section-17.2.1: connection IDs of other versions can be
+	 * longer than QUIC_CONN_ID_MAX_LEN, so take them from the packet.
+	 */
+	if (!quic_get_int(&p, &len, &dlen, 1) || dlen > len)
+		return -EINVAL;
+	dcid = p;
+	p += dlen;
+	len -= dlen;
+	if (!quic_get_int(&p, &len, &slen, 1) || slen > len)
+		return -EINVAL;
+	scid = p;
 
 	/* Clear routing cache and compute flow route. */
 	__sk_dst_reset(sk);
@@ -816,7 +836,7 @@ static int quic_packet_version_create_and_xmit(struct sock *sk, gfp_t gfp)
 		return err;
 
 	/* Compute packet length: header + supported version list. */
-	len = QUIC_LONG_HLEN(&packet->dcid, &packet->scid) +
+	len = QUIC_HLEN + QUIC_VERSION_LEN + 1 + dlen + 1 + slen +
 	      QUIC_VERSION_LEN * QUIC_VERSION_NUM;
 	hlen = quic_encap_len(da) + MAX_HEADER;
 	skb = alloc_skb(hlen + len, gfp);
@@ -836,11 +856,11 @@ static int quic_packet_version_create_and_xmit(struct sock *sk, gfp_t gfp)
 	p = (u8 *)hdr + QUIC_HLEN;
 	p = quic_put_int(p, 0, QUIC_VERSION_LEN);
 	/* Write Destination Connection ID. */
-	p = quic_put_int(p, packet->scid.len, 1);
-	p = quic_put_data(p, packet->scid.data, packet->scid.len);
+	p = quic_put_int(p, slen, 1);
+	p = quic_put_data(p, scid, slen);
 	/* Write Source Connection ID. */
-	p = quic_put_int(p, packet->dcid.len, 1);
-	p = quic_put_data(p, packet->dcid.data, packet->dcid.len);
+	p = quic_put_int(p, dlen, 1);
+	p = quic_put_data(p, dcid, dlen);
 
 	/* Write Supported Versions. */
 	for (i = 0; i < QUIC_VERSION_NUM; i++)
@@ -979,7 +999,7 @@ static int quic_packet_listen_process(struct sock *sk, struct sk_buff *skb,
 				      gfp_t gfp)
 {
 	struct quic_packet *packet = quic_packet(sk);
-	u32 version, errcode, toff, len = skb->len;
+	u32 version = 0, errcode, toff, len = skb->len;
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
 	u8 *p = skb->data, type, retry = 0;
 	struct net *net = sock_net(sk);
@@ -1022,18 +1042,24 @@ static int quic_packet_listen_process(struct sock *sk, struct sk_buff *skb,
 	/* Read VERSION, Destination Connection ID and Source Connection ID. */
 	err = quic_packet_get_long_header(&packet->dcid, &packet->scid,
 					  &version, &p, &len);
-	if (err) {
+	/* rfc9000#section-17.2.1: version-specific rules for the connection ID
+	 * MUST NOT influence a decision about whether to send a Version
+	 * Negotiation packet.
+	 */
+	if (err && (!version || quic_packet_compatible_versions(version))) {
 		QUIC_INC_STATS(net, QUIC_MIB_PKT_INVHDRDROP);
 		kfree_skb(skb);
 		return err;
 	}
 
-	req = quic_request_sock_lookup(sk);
-	if (req) /* If request sock already exists, enqueue packet directly. */
-		return quic_request_sock_backlog_tail(sk, req, skb);
+	if (!err) {
+		req = quic_request_sock_lookup(sk);
+		if (req) /* Request sock already exists: enqueue directly. */
+			return quic_request_sock_backlog_tail(sk, req, skb);
 
-	if (quic_accept_sock_exists(sk, skb))
-		return 0; /* Already handled by matched accept socket. */
+		if (quic_accept_sock_exists(sk, skb))
+			return 0; /* Handled by the matched accept socket. */
+	}
 
 	/* rfc9000#section-6.1:
 	 *
@@ -1065,7 +1091,7 @@ static int quic_packet_listen_process(struct sock *sk, struct sk_buff *skb,
 		 * packet. This includes a list of versions that the server
 		 * will accept.
 		 */
-		err = quic_packet_version_create_and_xmit(sk, gfp);
+		err = quic_packet_version_create_and_xmit(sk, skb, gfp);
 		consume_skb(skb);
 		return err;
 	}
