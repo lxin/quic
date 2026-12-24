@@ -37,6 +37,14 @@ struct quic_crypto {
 	struct crypto_shash *secret_tfm;   /* Key derivation (HKDF) tfm */
 	struct crypto_aead *tx_tfm[2]; /* AEAD tfm for TX (key phase 0 and 1) */
 	struct crypto_aead *rx_tfm[2]; /* AEAD tfm for RX (key phase 0 and 1) */
+	/* Header protection request, IV and mask, allocated once per direction
+	 * and used under the socket lock.
+	 */
+	struct quic_crypto_hp {
+		struct skcipher_request *req;
+		u8 *mask;
+		u8 *iv;
+	} tx_hp, rx_hp;
 
 	const struct quic_cipher *cipher;  /* Cipher info (selected cipher) */
 	u32 cipher_type; /* Cipher suite (e.g., AES_GCM_128, etc.) */
