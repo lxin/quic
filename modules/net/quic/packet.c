@@ -2513,6 +2513,7 @@ static struct quic_packet_sent *quic_packet_sent_alloc(u16 frames, gfp_t gfp)
 		sent->frames = 0;
 		sent->gap = 0;
 		sent->ecn = 0;
+		sent->old_path = 0;
 	}
 
 	return sent;

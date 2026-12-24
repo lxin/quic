@@ -801,6 +801,15 @@ static void quic_outq_sync_timeouts(struct sock *sk, u32 pto, u8 level)
 	inq->timeout = max(inq->timeout, pto * 3);
 }
 
+/* Remove a sent packet from the bytes in flight. */
+static void quic_outq_psent_uncharge(struct sock *sk,
+				     struct quic_packet_sent *sent)
+{
+	quic_pnspace(sk, sent->level)->inflight -= sent->len;
+	if (!sent->old_path) /* See quic_outq_reset_cong(). */
+		quic_outq(sk)->inflight -= sent->len;
+}
+
 /* rfc9002#section-a.7: OnAckReceived()
  *
  * Process ACK reception for transmitted packets: This function identifies
@@ -854,8 +863,7 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level,
 		if (sent->number > ranges[i].largest)
 			continue; /* in a gap */
 
-		outq->inflight -= sent->len;
-		space->inflight -= sent->len;
+		quic_outq_psent_uncharge(sk, sent);
 		/* Process the frames contained in the acknowledged packet. */
 		quic_outq_psent_sack_frames(sk, sent, gfp);
 
@@ -875,7 +883,7 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level,
 		if (largest_time && !*largest_time)
 			*largest_time = sent->sent_time;
 
-		if (sent->number == ranges[0].largest) {
+		if (sent->number == ranges[0].largest && !sent->old_path) {
 			/* Update RTT if largest acknowledged is newly ACKed. */
 			quic_cong_rtt_update(cong, sent->sent_time, ack_delay);
 			quic_outq_sync_timeouts(sk, cong->pto, level);
@@ -911,15 +919,12 @@ static void quic_outq_psent_list_purge(struct sock *sk, u8 level, gfp_t gfp)
 {
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_packet_sent *sent, *next;
-	struct quic_pnspace *space;
 
 	list_for_each_entry_safe(sent, next, &outq->packet_sent_list, list) {
 		if (level != QUIC_CRYPTO_MAX && level != sent->level)
 			continue;
 
-		space = quic_pnspace(sk, sent->level);
-		space->inflight -= sent->len;
-		outq->inflight -= sent->len;
+		quic_outq_psent_uncharge(sk, sent);
 		quic_outq_psent_sack_frames(sk, sent, gfp);
 
 		list_del(&sent->list);
@@ -1133,7 +1138,8 @@ void quic_outq_update_loss_timer(struct sock *sk)
 	if (time)
 		goto out;
 
-	if ((!outq->inflight && quic_outq_peer_validated(sk)) || paths->blocked)
+	if ((list_empty(&outq->packet_sent_list) &&
+	     quic_outq_peer_validated(sk)) || paths->blocked)
 		return quic_timer_stop(sk, QUIC_TIMER_LOSS);
 
 	time = quic_outq_get_pto_time(sk, &level);
@@ -1305,8 +1311,7 @@ void quic_outq_retransmit_mark(struct sock *sk, u8 level)
 			break;
 		}
 
-		outq->inflight -= sent->len;
-		space->inflight -= sent->len;
+		quic_outq_psent_uncharge(sk, sent);
 		/* Move frames from the lost packet back to the send queue. */
 		quic_outq_psent_retransmit_frames(sk, sent);
 
@@ -1345,8 +1350,7 @@ void quic_outq_retransmit_all(struct sock *sk, u8 level)
 		if (level != sent->level)
 			continue;
 
-		outq->inflight -= sent->len;
-		space->inflight -= sent->len;
+		quic_outq_psent_uncharge(sk, sent);
 		/* Move frames from the packet back to the send queue. */
 		quic_outq_psent_retransmit_frames(sk, sent);
 
@@ -1426,7 +1430,8 @@ void quic_outq_transmit_pto(struct sock *sk)
 	 * level, whose keys the peer has discarded. Also stop while blocked,
 	 * so a PTO does not grow pto_count in vain.
 	 */
-	if ((!outq->inflight && quic_outq_peer_validated(sk)) || paths->blocked)
+	if ((list_empty(&outq->packet_sent_list) &&
+	     quic_outq_peer_validated(sk)) || paths->blocked)
 		return quic_timer_stop(sk, QUIC_TIMER_LOSS);
 
 	/* No loss detected, get PTO time and associated packet number space. */
@@ -1463,6 +1468,29 @@ void quic_outq_reset_ecn(struct sock *sk, bool fail)
 		sent->ecn = 0;
 	quic_paths(sk)->ecn_probes = fail ? U8_MAX : 0;
 	INET_ECN_dontxmit(sk);
+}
+
+/* rfc9000#section-9.4: reset the congestion controller and the RTT estimator
+ * for a new path.  Packets sent on the old path MUST NOT contribute to them:
+ * take these out of outq->inflight, but keep them in the sent list and in
+ * space->inflight for loss detection.
+ */
+void quic_outq_reset_cong(struct sock *sk)
+{
+	struct quic_outqueue *outq = quic_outq(sk);
+	struct quic_cong *cong = quic_cong(sk);
+	struct quic_packet_sent *sent;
+
+	list_for_each_entry(sent, &outq->packet_sent_list, list)
+		sent->old_path = 1;
+	outq->inflight = 0;
+	outq->pto_count = 0;
+
+	/* The initial window depends on the MSS: get the one of the new path. */
+	quic_packet_config(sk, QUIC_CRYPTO_APP, 0);
+	quic_cong_reset(cong, quic_ktime_get_us());
+	quic_outq_sync_window(sk, cong->window);
+	quic_outq_update_loss_timer(sk);
 }
 
 /* Initiate probing of an alternative QUIC path to support path migration. */
