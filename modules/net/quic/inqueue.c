@@ -711,10 +711,14 @@ void quic_inq_set_param(struct sock *sk, struct quic_transport_param *p)
 	WRITE_ONCE(sk->sk_rcvbuf, rcvbuf);
 }
 
+/* Room for events beyond sk_rcvbuf, so that unread data can not block them. */
+#define QUIC_INQ_EVENT_MIN		4096
+
 /* Process an incoming QUIC event and handle it for delivery. */
 int quic_inq_event_recv(struct sock *sk, u8 event, void *data, u32 len,
 			gfp_t gfp)
 {
+	u32 rcvbuf = sk->sk_rcvbuf + QUIC_INQ_EVENT_MIN;
 	struct quic_inqueue *inq = quic_inq(sk);
 	struct quic_frame *frame, *pos;
 	struct list_head *head;
@@ -726,7 +730,7 @@ int quic_inq_event_recv(struct sock *sk, u8 event, void *data, u32 len,
 	if (!(quic_inq(sk)->events & BIT(event)))
 		return 0;  /* Event type not subscribed by user. */
 
-	if (sk_rmem_alloc_get(sk) + 1 + len > sk->sk_rcvbuf ||
+	if (sk_rmem_alloc_get(sk) + 1 + len > rcvbuf ||
 	    !quic_sk_rmem_schedule(sk, 1 + len)) {
 		pr_debug("%s: nobuf: %u, len: %u\n", __func__, event, len);
 		return -ENOBUFS;
