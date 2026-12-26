@@ -2528,8 +2528,8 @@ static int quic_sock_set_transport_params_ext(struct sock *sk, u8 *p, u32 len)
 #define TLS_ALERT_MISSING_EXTENSION	109
 
 static int quic_sock_check_crypto_secret(struct sock *sk,
-					  struct quic_crypto_secret *s,
-					  u32 *errcode)
+					 struct quic_crypto_secret *s,
+					 u32 *errcode)
 {
 	bool is_serv = quic_is_serv(sk), app = s->level == QUIC_CRYPTO_APP;
 	bool early = s->level == QUIC_CRYPTO_EARLY;
