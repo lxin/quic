@@ -1,6 +1,7 @@
 EXTRA_DIST		= keys runtest.sh
 
-noinst_PROGRAMS		= func_test perf_test sample_test ticket_test alpn_test pto_test
+noinst_PROGRAMS		= func_test perf_test sample_test ticket_test alpn_test pto_test \
+			  rtt_test
 
 AM_CPPFLAGS		= -I$(top_builddir)/libquic/ -I$(top_builddir)/modules/include/uapi/
 AM_CFLAGS		= -Werror -Wall -Wformat-signedness $(LIBGNUTLS_CFLAGS)
@@ -12,6 +13,7 @@ alpn_test_SOURCE	= alpn_test.c
 ticket_test_SOURCE	= ticket_test.c
 sample_test_SOURCE	= sample_test.c
 pto_test_SOURCE		= pto_test.c
+rtt_test_SOURCE		= rtt_test.c
 
 http3_test: http3_test.c
 	$(LIBTOOL) --mode=link $(CC) $^  -o $@ -lnghttp3 \
