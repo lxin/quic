@@ -1591,8 +1591,6 @@ static int quic_frame_new_token_process(struct sock *sk,
 
 	if (!quic_get_var(&p, &len, &length) || length > len)
 		return -EBADMSG;
-	if (length > QUIC_TOKEN_MAX_LEN)
-		return -EINVAL;
 	if (!length) {
 		/* rfc9000#section-19.7:
 		 *
@@ -1603,6 +1601,11 @@ static int quic_frame_new_token_process(struct sock *sk,
 		frame->errcode = QUIC_TRANSPORT_ERROR_FRAME_ENCODING;
 		return -EINVAL;
 	}
+	/* Using a token is optional (rfc9000#section-8.1.3): skip one that is
+	 * too long to store instead of dropping the whole packet.
+	 */
+	if (length > QUIC_TOKEN_MAX_LEN)
+		goto out;
 
 	/* Store the token internally so user space can retrieve it via
 	 * getsockopt().
@@ -1613,6 +1616,7 @@ static int quic_frame_new_token_process(struct sock *sk,
 	quic_inq_event_recv(sk, QUIC_EVENT_NEW_TOKEN, token->data, token->len,
 			    gfp);
 
+out:
 	len -= length;
 	return (int)(frame->len - len);
 }
