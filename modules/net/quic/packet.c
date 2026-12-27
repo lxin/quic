@@ -1559,6 +1559,20 @@ static int quic_packet_backlog_tail(struct sock *sk, struct sk_buff *skb)
 	return 0;
 }
 
+/* rfc9001#section-6.6: the integrity limit applies to the total number of
+ * packets that fail authentication within the connection, across all keys.
+ */
+static int quic_packet_decrypt(struct sock *sk, struct quic_crypto *crypto,
+			       struct sk_buff *skb, gfp_t gfp)
+{
+	int err = quic_crypto_decrypt(crypto, skb, gfp);
+
+	if (err == -EBADMSG &&
+	    ++quic_packet(sk)->rx_fails > crypto->cipher->rxlimit)
+		err = -EKEYEXPIRED;
+	return err;
+}
+
 /* Process the header of an incoming long-header QUIC handshake packet. Parses
  * the packet type and handles Version Negotiation and Retry if present. Returns
  * -EINPROGRESS if the packet has been consumed or queued for later processing.
@@ -1811,7 +1825,7 @@ static int quic_packet_handshake_process(struct sock *sk, struct sk_buff *skb,
 		/* Set highest received PN for PN decode during decryption. */
 		cb->number = space->max_pn_seen;
 		cb->crypto_done = quic_packet_decrypt_done;
-		err = quic_crypto_decrypt(crypto, skb, gfp);
+		err = quic_packet_decrypt(sk, crypto, skb, gfp);
 		if (err) {
 			if (err == -EKEYEXPIRED) {
 				cb->errcode =
@@ -2207,7 +2221,7 @@ static int quic_packet_app_process(struct sock *sk, struct sk_buff *skb,
 	if (cb->resume || !cb->number_len)
 		cb->number = space->max_pn_seen;
 	cb->crypto_done = quic_packet_decrypt_done;
-	err = quic_crypto_decrypt(crypto, skb, gfp);
+	err = quic_packet_decrypt(sk, crypto, skb, gfp);
 	if (err) {
 		if (err == -EKEYEXPIRED) {
 			cb->errcode = QUIC_TRANSPORT_ERROR_AEAD_LIMIT_REACHED;

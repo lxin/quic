@@ -16,6 +16,7 @@ struct quic_packet {
 
 	struct sk_buff_head deferred_list; /* Packets deferred to work queue */
 	struct sk_buff_head backlog_list;  /* Packets waiting for crypto keys */
+	u64 rx_fails;  /* Packets that failed authentication, all levels */
 	struct list_head frame_list; /* Frames to pack into packet for send */
 	struct sk_buff *head;        /* Head skb for packet bundling on send */
 	u32 version;   /* QUIC version used/selected during handshake */

@@ -663,7 +663,7 @@ int quic_crypto_decrypt(struct quic_crypto *crypto, struct sk_buff *skb,
 				crypto->key_update_time = 0;
 				crypto->key_update_send_time = 0;
 			}
-			goto err;
+			return err;
 		}
 		err = quic_crypto_get_number(skb);
 		if (err)
@@ -717,7 +717,7 @@ int quic_crypto_decrypt(struct quic_crypto *crypto, struct sk_buff *skb,
 			crypto->key_update_time = 0;
 			crypto->key_update_send_time = 0;
 		}
-		goto err;
+		return err;
 	}
 
 out:
@@ -748,10 +748,6 @@ out:
 		}
 	}
 	return 0;
-err:
-	if (err == -EBADMSG && ++crypto->rx_fails >= crypto->cipher->rxlimit)
-		err = -EKEYEXPIRED;
-	return err;
 }
 EXPORT_SYMBOL_GPL(quic_crypto_decrypt);
 

@@ -28,7 +28,7 @@ struct quic_cipher {
 	char *skc;   /* Name of cipher algorithm used for header protection */
 
 	u64 txlimit; /* Max packets encrypted per key */
-	u64 rxlimit; /* Max decryption failures per crypto level */
+	u64 rxlimit; /* Max decryption failures per connection */
 };
 
 struct quic_crypto {
@@ -51,7 +51,6 @@ struct quic_crypto {
 	/* Timestamp 1st packet sent after key update */
 	u64 key_update_send_time;
 	u64 key_update_time; /* Duration to retain old keys after key update */
-	u64 rx_fails;        /* Failures decrypted */
 	u32 version;         /* QUIC version in use */
 
 	u8 ticket_ready:1; /* True if a session ticket is ready to read */
