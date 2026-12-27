@@ -641,6 +641,12 @@ void quic_get_bare_addr(union quic_addr *addr, union quic_addr *a)
 		addr->v6.sin6_scope_id = 0;
 }
 
+bool quic_is_loopback_addr(union quic_addr *a)
+{
+	return quic_af_ipv4(a) ? ipv4_is_loopback(a->v4.sin_addr.s_addr) :
+				 ipv6_addr_loopback(&a->v6.sin6_addr);
+}
+
 bool quic_is_any_addr(union quic_addr *a)
 {
 	return quic_af_ipv4(a) ? quic_v4_is_any_addr(a) :

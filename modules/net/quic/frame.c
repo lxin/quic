@@ -3599,6 +3599,12 @@ int quic_frame_parse_transport_params_ext(struct sock *sk,
 					       GFP_KERNEL);
 			if (err)
 				return err;
+			/* rfc9000#section-21.5.6: do not migrate to a loopback
+			 * address provided at a non-loopback address.
+			 */
+			if (quic_is_loopback_addr(&addr) &&
+			    !quic_is_loopback_addr(quic_path_daddr(paths, 0)))
+				break;
 			/* Mark and set preferred address if it's valid and
 			 * differs from the original.
 			 */
