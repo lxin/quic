@@ -970,10 +970,11 @@ static int quic_packet_refuse_close_create_and_xmit(struct sock *sk,
  *
  * Depending on the packet type and state, this may involve creating a request
  * socket for a new connection, responding with a Stateless Reset for
- * unexpected non-Initial packets (Handshake, 0-RTT, 1-RTT, Retry, or invalid
- * packets), issuing a Retry packet for address validation when needed, or
- * sending a Version Negotiation packet if the client's QUIC version is
- * unsupported. 0-RTT packets may be silently dropped in multi-ALPN setups.
+ * unexpected non-Initial packets (0-RTT, 1-RTT, Retry, or invalid packets),
+ * ignoring Handshake packets, issuing a Retry packet for address validation
+ * when needed, or sending a Version Negotiation packet if the client's QUIC
+ * version is unsupported. 0-RTT packets may be silently dropped in multi-ALPN
+ * setups.
  */
 static int quic_packet_listen_process(struct sock *sk, struct sk_buff *skb,
 				      gfp_t gfp)
@@ -1073,6 +1074,13 @@ static int quic_packet_listen_process(struct sock *sk, struct sk_buff *skb,
 	/* Read Packet Type. */
 	type = quic_packet_version_get_type(version, quic_hshdr(skb)->type);
 	if (type != QUIC_PACKET_INITIAL) { /* Send a Stateless Reset. */
+		/* rfc9000#section-5.2.2: clients cannot send Handshake packets
+		 * before a server response, so servers SHOULD ignore them.
+		 */
+		if (type == QUIC_PACKET_HANDSHAKE) {
+			kfree_skb(skb);
+			return -EINVAL;
+		}
 		/* Silently drop 0-RTT packets when routed to wrong listener.
 		 * In multi-ALPN setups, 0-RTT packets arriving before accept()
 		 * may fall back to listener lookup with empty ALPN, matching
