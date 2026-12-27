@@ -21,6 +21,7 @@
 
 void quic_seq_dump_addr(struct seq_file *seq, union quic_addr *addr);
 bool quic_is_any_addr(union quic_addr *a);
+bool quic_is_loopback_addr(union quic_addr *a);
 u32 quic_encap_len(union quic_addr *a);
 
 void quic_lower_xmit(struct sock *sk, struct sk_buff *skb, union quic_addr *da,
