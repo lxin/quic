@@ -2195,6 +2195,11 @@ static int quic_sock_connection_migrate(struct sock *sk, struct sockaddr *addr,
 	 */
 	if (!quic_is_confirmed(sk))
 		return -EAGAIN;
+	/* rfc9000#section-9.5: an endpoint SHOULD NOT initiate migration with a
+	 * peer that has requested a zero-length connection ID.
+	 */
+	if (!quic_conn_id_active(quic_dest(sk))->len)
+		return -EINVAL;
 	/* Migration requires matching address family. */
 	if (a.sa.sa_family != quic_path_saddr(paths, 0)->sa.sa_family)
 		return -EINVAL;
