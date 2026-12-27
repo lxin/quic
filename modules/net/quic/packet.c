@@ -3035,6 +3035,8 @@ static void quic_packet_key_update_schedule(struct sock *sk)
 
 	if (likely(!quic_crypto_near_txlimit(crypto)))
 		return;
+	if (crypto->key_pending) /* The previous update is not done yet. */
+		return;
 	sock_hold(sk);
 	if (!queue_work(quic_wq, quic_work(sk)))
 		sock_put(sk);
