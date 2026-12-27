@@ -19,6 +19,8 @@
 
 #include <sys/syslog.h>
 #include <linux/tls.h>
+#include <pthread.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
@@ -677,10 +679,51 @@ static int quic_check_rmsg_level(struct quic_rmsg *rmsg)
 	return 0;
 }
 
+/* rfc8446#section-8: accept 0-RTT for the same ClientHello at most once.
+ * Remember the ones seen within the anti-replay window so that GnuTLS
+ * rejects early data in a replay; early data is also rejected when the
+ * table is full.
+ */
+#define QUIC_REPLAY_SLOTS	1024
+#define QUIC_REPLAY_KEY_MAX	64
+
+static struct quic_replay_entry {
+	time_t exp_time;
+	unsigned int size;
+	uint8_t key[QUIC_REPLAY_KEY_MAX];
+} quic_replay_table[QUIC_REPLAY_SLOTS];
+static pthread_mutex_t quic_replay_lock = PTHREAD_MUTEX_INITIALIZER;
+
 static int quic_storage_add(void *dbf, time_t exp_time, const gnutls_datum_t *key,
 			    const gnutls_datum_t *data)
 {
-	return 0;
+	struct quic_replay_entry *e, *slot = NULL;
+	time_t now = time(NULL);
+	int i, ret = GNUTLS_E_DB_ENTRY_EXISTS;
+
+	if (key->size > QUIC_REPLAY_KEY_MAX)
+		return GNUTLS_E_DB_ERROR;
+
+	pthread_mutex_lock(&quic_replay_lock);
+	for (i = 0; i < QUIC_REPLAY_SLOTS; i++) {
+		e = &quic_replay_table[i];
+		if (e->exp_time <= now) {
+			if (!slot)
+				slot = e;
+			continue;
+		}
+		if (e->size == key->size && !memcmp(e->key, key->data, key->size))
+			goto out;
+	}
+	if (slot) {
+		slot->exp_time = exp_time;
+		slot->size = key->size;
+		memcpy(slot->key, key->data, key->size);
+		ret = 0;
+	}
+out:
+	pthread_mutex_unlock(&quic_replay_lock);
+	return ret;
 }
 
 static gnutls_anti_replay_t quic_anti_replay;
