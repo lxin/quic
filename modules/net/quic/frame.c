@@ -504,7 +504,7 @@ quic_frame_retire_conn_id_create(struct sock *sk, void *data, u16 type,
 
 	/* Notify the QUIC stack that a CID has been retired. */
 	info.dest = 1;
-	info.prior_to =  quic_conn_id_first_number(id_set);
+	info.prior_to = quic_conn_id_first_number(id_set);
 	active = quic_conn_id_active(id_set);
 	info.active = quic_conn_id_number(active);
 	quic_inq_event_recv(sk, QUIC_EVENT_CONNECTION_ID, &info, sizeof(info),
@@ -1517,7 +1517,7 @@ static int quic_frame_retire_conn_id_process(struct sock *sk,
 		return -EINVAL;
 	}
 	first = quic_conn_id_first_number(id_set);
-	last  = quic_conn_id_last_number(id_set);
+	last = quic_conn_id_last_number(id_set);
 	if (seqno > last) {
 		/* rfc9000#section-19.16:
 		 *
