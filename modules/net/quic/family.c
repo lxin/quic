@@ -620,7 +620,9 @@ static void quic_v6_set_sk_addr(struct sock *sk, union quic_addr *a, bool src)
 	} else {
 		inet_sk(sk)->inet_dport = a->v4.sin_port;
 		quic_v6_copy_sk_addr(&sk->sk_v6_daddr, a);
+#ifndef LINUX_KERNEL_NO_03ff0cb1a926
 		inet6_sk(sk)->daddr = sk->sk_v6_daddr;
+#endif
 	}
 }
 
