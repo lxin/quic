@@ -229,8 +229,8 @@ void quic_mp_recv_response(struct sock *sk, u8 slot, const u8 *entropy)
 	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_path *path = quic_slot(paths, slot);
 
-	if (path->used)
-		quic_path_validate(path, entropy);
+	if (path->used && quic_path_validate(path, entropy))
+		quic_multipath(paths)->previous[slot - 2].v4.sin_port = 0;
 }
 
 void quic_mp_update_addrs(struct sock *sk, struct sk_buff *skb)
@@ -290,10 +290,32 @@ bool quic_mp_retransmit_probe(struct sock *sk, gfp_t gfp)
 
 	quic_for_each_path(paths, i, 1) {
 		u8 slot = quic_slot_id(i);
+		union quic_addr *old;
 
 		path = quic_path(paths, i);
 		if (!path->expires || path->expires > now)
 			continue;
+
+		/* The amplification limit can stall a queued probe. */
+		old = &quic_multipath(paths)->previous[i - 1];
+		if (old->v4.sin_port &&
+		    (path->blocked || path->probes >= QUIC_MAX_PATH_PROBES)) {
+			u16 type = QUIC_FRAME_PATH_CHALLENGE;
+			struct quic_frame *probe;
+
+			probe = quic_outq_control_find(sk, type, slot);
+			if (probe) {
+				list_del_init(&probe->list);
+				quic_frame_put(probe);
+			}
+			quic_path_set_daddr(paths, slot, old);
+			old->v4.sin_port = 0;
+			path->validated = 1;
+			path->blocked = 0;
+			path->expires = 0;
+			quic_outq_transmit(sk, gfp);
+			continue;
+		}
 
 		/* Retry allocation failures without consuming a probe. */
 		path->expires = quic_path_probe_deadline(sk);
@@ -307,4 +329,27 @@ bool quic_mp_retransmit_probe(struct sock *sk, gfp_t gfp)
 			path->probes++;
 	}
 	return pending;
+}
+
+/* Keep the last validated address until the new one passes validation. */
+void quic_mp_rebind(struct sock *sk, struct sk_buff *skb, gfp_t gfp)
+{
+	struct quic_path_group *paths = quic_paths(sk);
+	struct quic_packet *packet = quic_packet(sk);
+	u8 slot = QUIC_SKB_CB(skb)->path;
+	struct quic_path *path;
+
+	path = quic_slot(paths, slot);
+	if (!path->validated ||
+	    quic_cmp_sk_addr(sk, &path->daddr, &packet->saddr) ||
+	    !quic_cmp_sk_addr(sk, &path->saddr, &packet->daddr))
+		return;
+
+	quic_multipath(paths)->previous[slot - 2] = path->daddr;
+	quic_path_set_daddr(paths, slot, &packet->saddr);
+	path->validated = 0;
+	path->ampl_sndlen = 0;
+	path->ampl_rcvlen = skb->len;
+	quic_outq_reset_ecn(sk, quic_path_id(slot), false);
+	quic_mp_probe_path(sk, slot, true, gfp);
 }

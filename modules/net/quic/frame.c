@@ -616,15 +616,20 @@ quic_frame_path_response_create(struct sock *sk, void *data, u16 type,
 {
 	u8 *p, buf[QUIC_FRAME_BUF_SMALL], *entropy = data;
 	struct quic_frame *frame;
-	u32 frame_len;
+	u32 frame_len, len;
 
 	p = quic_put_var(buf, type);
 	p = quic_put_data(p, entropy, QUIC_PATH_ENTROPY_LEN);
 	frame_len = (u32)(p - buf);
 
-	frame = quic_frame_alloc(frame_len, NULL, gfp);
+	len = frame_len;
+	if (quic_paths(sk)->multipath_enabled)
+		len = sizeof(struct quic_path_response);
+	frame = quic_frame_alloc(len, NULL, gfp);
 	if (!frame)
 		return ERR_PTR(-ENOMEM);
+	frame->len = frame_len;
+	frame->dlen = frame_len;
 	quic_put_data(frame->data, buf, frame_len);
 
 	return frame;
@@ -1747,6 +1752,7 @@ static int quic_frame_path_challenge_process(struct sock *sk,
 					     struct quic_frame *frame, u16 type,
 					     gfp_t gfp)
 {
+	struct quic_path_response *response;
 	struct quic_frame *pos;
 	u32 len = frame->len;
 
@@ -1771,8 +1777,13 @@ static int quic_frame_path_challenge_process(struct sock *sk,
 		quic_outq_ctrl_tail(sk, pos, true, gfp);
 	}
 
-	if (frame->path > 1)
+	if (frame->path > 1) {
+		response = (void *)pos->data;
+		response->received = frame->skb->len;
+		response->saddr = quic_packet(sk)->daddr;
+		response->daddr = quic_packet(sk)->saddr;
 		quic_mp_recv_challenge(sk, frame->path, gfp);
+	}
 
 	len -= QUIC_PATH_ENTROPY_LEN;
 	return (int)(frame->len - len);

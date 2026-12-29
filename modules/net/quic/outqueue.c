@@ -38,12 +38,7 @@ static bool quic_outq_limit_check(struct sock *sk, struct quic_frame *frame,
 	/* Such packets are padded to 1200 bytes later. */
 	if ((frame->level == QUIC_CRYPTO_INITIAL &&
 	     quic_frame_ack_eliciting(frame->type)) ||
-	    (quic_frame_path_validating(frame->type) &&
-	     !(frame->type == QUIC_FRAME_PATH_RESPONSE && quic_is_serv(sk) &&
-	       packet->path > 1 &&
-	       (u64)quic_slot(paths, packet->path)->ampl_sndlen +
-	       QUIC_MIN_UDP_PAYLOAD >
-	       (u64)quic_slot(paths, packet->path)->ampl_rcvlen * 3)))
+	    packet->path_validating || quic_mp_pad_path(sk, frame))
 		len = max_t(u32, len, QUIC_MIN_UDP_PAYLOAD);
 
 	/* Enforce congestion control for ack-eliciting frames except PING. */

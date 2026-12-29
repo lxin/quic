@@ -96,6 +96,33 @@ static inline bool quic_mp_ampl_allowed(struct quic_path *path, u32 len)
 	       (u64)path->ampl_sndlen + len <= (u64)path->ampl_rcvlen * 3;
 }
 
+static inline bool quic_mp_response_alt(struct sock *sk,
+					struct quic_frame *frame)
+{
+	struct quic_path *path = quic_slot(quic_paths(sk), frame->path);
+	struct quic_path_response *response = (void *)frame->data;
+
+	return !quic_cmp_sk_addr(sk, &path->daddr, &response->daddr) ||
+	       !quic_cmp_sk_addr(sk, &path->saddr, &response->saddr);
+}
+
+static inline bool quic_mp_pad_path(struct sock *sk, struct quic_frame *frame)
+{
+	struct quic_path *path;
+
+	if (frame->type != QUIC_FRAME_PATH_RESPONSE || frame->path <= 1 ||
+	    !quic_is_serv(sk))
+		return quic_frame_path_validating(frame->type);
+
+	if (quic_mp_response_alt(sk, frame)) {
+		struct quic_path_response *response = (void *)frame->data;
+
+		return response->received * 3 >= QUIC_MIN_UDP_PAYLOAD;
+	}
+	path = quic_slot(quic_paths(sk), frame->path);
+	return quic_mp_ampl_allowed(path, QUIC_MIN_UDP_PAYLOAD);
+}
+
 bool quic_mp_ampl_blocked(struct quic_path_group *paths, u8 slot, u32 len);
 
 u8 quic_mp_ack_path(struct sock *sk, u8 preferred_slot);
@@ -104,3 +131,5 @@ void quic_mp_update_addrs(struct sock *sk, struct sk_buff *skb);
 void quic_mp_recv_challenge(struct sock *sk, u8 slot, gfp_t gfp);
 void quic_mp_recv_response(struct sock *sk, u8 slot, const u8 *entropy);
 bool quic_mp_retransmit_probe(struct sock *sk, gfp_t gfp);
+
+void quic_mp_rebind(struct sock *sk, struct sk_buff *skb, gfp_t gfp);

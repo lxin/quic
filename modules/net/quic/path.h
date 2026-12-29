@@ -106,6 +106,7 @@ struct quic_multipath {
 	struct quic_pmtu_info mtu[QUIC_PATH_SLOTS - 2];
 	struct quic_pnspace *space[QUIC_MAX_PATHS - 1];
 	struct quic_cong *cong[QUIC_MAX_PATHS - 1];
+	union quic_addr previous[QUIC_MAX_PATHS - 1];
 	u64 frame_order;
 	s64 key_update_pn[QUIC_MAX_PATHS]; /* First PN in the new phase */
 	u64 key_update_at; /* Earliest next update, U64_MAX until confirmed */
@@ -157,6 +158,13 @@ struct quic_path_group {
 	u8 multipath_enabled:1; /* RFC 10069 negotiated */
 	u32 max_path_id;
 	u32 local_max_path_id;
+};
+
+struct quic_path_response {
+	u8 data[1 + QUIC_PATH_ENTROPY_LEN];
+	u16 received; /* Credit for a probe from a different address */
+	union quic_addr saddr;
+	union quic_addr daddr;
 };
 
 /* Published once and freed by the RCU-delayed socket destructor.

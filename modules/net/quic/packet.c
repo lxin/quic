@@ -2403,6 +2403,9 @@ static int quic_packet_app_process(struct sock *sk, struct sk_buff *skb,
 		goto err;
 	}
 	cb->path = frame.path; /* A PATH_RESPONSE may have swapped paths. */
+	if (cb->path > 1 && packet->non_probing && quic_is_serv(sk) &&
+	    cb->number > space->max_pn_seen)
+		quic_mp_rebind(sk, skb, gfp);
 	if (quic_pnspace_new_gap(space, cb->number))
 		packet->ack_immediate = 1;
 	if (quic_is_closed(sk)) { /* Drain after a CLOSE frame. */
@@ -2543,6 +2546,12 @@ static void quic_packet_pack_frames(struct sock *sk, struct sk_buff *skb,
 
 	list_for_each_entry_safe(frame, next, &packet->frame_list, list) {
 		list_del(&frame->list);
+		if (packet->response) {
+			/* Preserve the tuple across asynchronous encryption. */
+			memcpy(skb->head, frame->data,
+			       sizeof(struct quic_path_response));
+			cb->response = 1;
+		}
 		/* Write main frame data and appended fragments. */
 		p = quic_put_data(p, frame->data, frame->dlen);
 		if (frame->flist)
@@ -2920,6 +2929,8 @@ static struct sk_buff *quic_packet_app_create(struct sock *sk, gfp_t gfp)
 	 */
 	len = packet->len - quic_packet_taglen(packet);
 	hlen = packet->hlen + MAX_HEADER;
+	if (packet->response)
+		hlen += sizeof(struct quic_path_response);
 	skb = alloc_skb(hlen + packet->len, gfp);
 	if (!skb) { /* Move pending frames back to the outqueue. */
 		kfree(sent);
@@ -3066,6 +3077,7 @@ int quic_packet_config(struct sock *sk, u8 level, u8 path)
 	packet->padding = 0;
 	packet->frames = 0;
 	packet->last = 0;
+	packet->response = 0;
 
 	packet->level = level;
 	packet->overhead = quic_packet_overhead(sk, level, path);
@@ -3255,6 +3267,21 @@ xmit:
 	if (packet->level == QUIC_CRYPTO_HANDSHAKE && !quic_is_serv(sk))
 		quic_outq_space_discard(sk, QUIC_CRYPTO_INITIAL, gfp);
 	quic_mp_cid_sent(quic_dest(sk), path_id, skb);
+	if (cb->response) {
+		struct quic_path_response *response = (void *)skb->head;
+		struct dst_entry *dst = NULL;
+		struct flowi fl;
+		u32 cookie;
+
+		err = quic_flow_route(sk, &response->daddr, &response->saddr,
+				      &fl, &dst, &cookie);
+		if (err < 0) {
+			kfree_skb(skb);
+			return err;
+		}
+		quic_lower_xmit(sk, skb, &response->daddr, &fl, dst);
+		return 0;
+	}
 	if (quic_packet_bundle(sk, skb))
 		quic_packet_flush(sk);
 	return 0;
@@ -3331,13 +3358,21 @@ int quic_packet_tail(struct sock *sk, struct quic_frame *frame)
 		if (!quic_frame_ping(frame->type))
 			packet->ipfragok = 1;
 	}
+	/* RFC 9000, 8.2.2: respond on the arrival path without migrating. */
+	if (frame->path > 1 && frame->type == QUIC_FRAME_PATH_RESPONSE &&
+	    quic_mp_response_alt(sk, frame)) {
+		if (!quic_packet_empty(packet))
+			return 0;
+		packet->response = 1;
+		packet->last = 1;
+	}
 	if (frame->padding) {
 		packet->padding = frame->padding;
 		packet->len += frame->padding;
 	}
 
 	if (quic_frame_ack_eliciting(frame->type)) {
-		if (quic_frame_path_validating(frame->type))
+		if (quic_mp_pad_path(sk, frame))
 			packet->path_validating = 1;
 		packet->frames++;
 	}

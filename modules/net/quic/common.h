@@ -60,7 +60,10 @@ struct quic_skb_cb {
 		u64 time; /* Arrival timestamp in UDP tunnel on RX */
 	};
 	s64 number;  /* Parsed packet number, or the largest previously seen */
-	u32 seqno;   /* Dest connection ID number on RX */
+	union {
+		u32 seqno;     /* Dest connection ID number on RX */
+		u8 response:1; /* PATH_RESPONSE route in skb headroom on TX */
+	};
 	u16 length;  /* Payload length + packet number length */
 
 	u16 number_offset; /* Offset of packet number field */
