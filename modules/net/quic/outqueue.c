@@ -113,7 +113,8 @@ static void quic_outq_transmit_ctrl(struct sock *sk, u8 level, gfp_t gfp)
 /* Applies pacing and Nagle’s algorithm. Returns true if sending should be
  * delayed, false if immediate send.
  */
-static bool quic_outq_delay_check(struct sock *sk, u8 level, bool nodelay)
+static bool quic_outq_delay_check(struct sock *sk, u8 level, bool nodelay,
+				  bool fin)
 {
 	struct quic_packet *packet = quic_packet(sk);
 	struct quic_outqueue *outq = quic_outq(sk);
@@ -133,10 +134,11 @@ static bool quic_outq_delay_check(struct sock *sk, u8 level, bool nodelay)
 	/* If there’s already data queued in the packet, send immediately. */
 	if (!quic_packet_empty(packet))
 		return false;
-	/* If Nagle is disabled via config or no data is in flight, and
+	/* If Nagle is disabled via config, no data is in flight or the frame
+	 * ends its stream (as for a TCP FIN, no more data can follow it), and
 	 * MSG_MORE isn't set, allow immediate send.
 	 */
-	if ((outq->stream_data_nodelay || !outq->inflight) &&
+	if ((outq->stream_data_nodelay || !outq->inflight || fin) &&
 	    !outq->force_delay)
 		return false;
 	/* If enough stream data is available to build a full-sized packet,
@@ -163,7 +165,7 @@ static void quic_outq_transmit_dgram(struct sock *sk, gfp_t gfp)
 		quic_packet_config(sk, outq->data_level, frame->path);
 		if (quic_outq_limit_check(sk, frame))
 			break;
-		if (quic_outq_delay_check(sk, outq->data_level, true))
+		if (quic_outq_delay_check(sk, outq->data_level, true, false))
 			break;
 		if (quic_packet_tail(sk, frame))
 			continue;
@@ -277,7 +279,8 @@ static void quic_outq_transmit_stream(struct sock *sk, gfp_t gfp)
 		quic_packet_config(sk, outq->data_level, frame->path);
 		if (quic_outq_limit_check(sk, frame))
 			break;
-		if (quic_outq_delay_check(sk, outq->data_level, frame->nodelay))
+		if (quic_outq_delay_check(sk, outq->data_level, frame->nodelay,
+					  frame->stream_fin))
 			break;
 		if (quic_packet_tail(sk, frame)) {
 			sent = true;
