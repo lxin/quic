@@ -1578,8 +1578,8 @@ static int quic_packet_handshake_header_process(struct sock *sk,
 	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_packet *packet = quic_packet(sk);
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
+	u32 len = skb->len, version, expected;
 	bool is_serv = quic_is_serv(sk);
-	u32 len = skb->len, version;
 	struct quic_crypto *crypto;
 	struct quic_data token;
 	u64 length;
@@ -1603,6 +1603,12 @@ static int quic_packet_handshake_header_process(struct sock *sk,
 		return -EINVAL;
 	/* Read Packet Type. */
 	type = quic_packet_version_get_type(version, type);
+	/* rfc9369#section-4.1: 0-RTT packets keep the original version, and
+	 * packets that use any other version MUST be dropped.
+	 */
+	expected = packet->version;
+	if (type == QUIC_PACKET_0RTT)
+		expected = quic_inq(sk)->version;
 	/* rfc9000#section-7.2: once a client has received a valid Initial
 	 * packet from the server, it MUST discard any subsequent packet it
 	 * receives on that connection with a different Source Connection ID.
@@ -1610,7 +1616,7 @@ static int quic_packet_handshake_header_process(struct sock *sk,
 	if (!is_serv && paths->serv_scid &&
 	    quic_conn_id_cmp(quic_conn_id_active(quic_dest(sk)), &packet->scid))
 		return -EINVAL;
-	if (version != packet->version) {
+	if (version != expected) {
 		/* Adopt a compatible version only until Handshake keys confirm
 		 * it; otherwise a forged Initial could repoint keys and version
 		 * with no restore when its payload fails to decrypt.
@@ -2605,12 +2611,13 @@ static struct sk_buff *quic_packet_handshake_create(struct sock *sk, gfp_t gfp)
 	u8 type, fixed = 1, level = packet->level;
 	struct quic_packet_sent *sent = NULL;
 	struct quic_conn_id *active;
+	u32 len, hlen, version;
 	struct quichshdr *hdr;
 	struct sk_buff *skb;
-	u32 len, hlen;
 	u16 off;
 	u8 *p;
 
+	version = packet->version;
 	/* Determine packet type based on encryption level. */
 	type = QUIC_PACKET_INITIAL;
 	if (level == QUIC_CRYPTO_HANDSHAKE) {
@@ -2618,6 +2625,10 @@ static struct sk_buff *quic_packet_handshake_create(struct sock *sk, gfp_t gfp)
 		fixed = !quic_outq(sk)->grease_quic_bit;
 	} else if (level == QUIC_CRYPTO_EARLY) {
 		type = QUIC_PACKET_0RTT;
+		/* rfc9369#section-4.1: the client MUST NOT send 0-RTT packets
+		 * using the negotiated version.
+		 */
+		version = quic_inq(sk)->version;
 	}
 
 	if (packet->frames || !quic_is_serv(sk)) {
@@ -2670,13 +2681,13 @@ static struct sk_buff *quic_packet_handshake_create(struct sock *sk, gfp_t gfp)
 	hdr = skb_push(skb, len);
 	hdr->form = QUIC_PACKET_FORM_LONG;
 	hdr->fixed = fixed;
-	hdr->type = quic_packet_version_put_type(packet->version, type);
+	hdr->type = quic_packet_version_put_type(version, type);
 	hdr->reserved = 0;
 	hdr->pnl = QUIC_PACKET_NUMBER_LEN - 1;
 
 	/* Write the QUIC version. */
 	p = (u8 *)hdr + QUIC_HLEN;
-	p = quic_put_int(p, packet->version, QUIC_VERSION_LEN);
+	p = quic_put_int(p, version, QUIC_VERSION_LEN);
 
 	/* Write Destination Connection ID. */
 	active = quic_conn_id_active(dest);

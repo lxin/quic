@@ -2605,12 +2605,12 @@ static int quic_sock_set_crypto_secret(struct sock *sk, void *kopt, u32 len)
 	struct quic_crypto_secret s = {};
 	struct quic_crypto *crypto;
 	struct sk_buff_head tmpq;
+	u32 errcode = 0, version;
 	struct quic_frame *pos;
 	gfp_t gfp = GFP_KERNEL;
 	struct sk_buff *skb;
 	union quic_addr *a;
 	bool cork = false;
-	u32 errcode = 0;
 	int err;
 
 	if (!quic_is_establishing(sk))
@@ -2626,9 +2626,12 @@ static int quic_sock_set_crypto_secret(struct sock *sk, void *kopt, u32 len)
 		return err;
 	}
 
-	/* Install keys into the crypto context. */
+	/* Install keys into the crypto context.  0-RTT packets always use the
+	 * original version (rfc9369#section-4.1).
+	 */
 	crypto = quic_crypto(sk, s.level);
-	err = quic_crypto_set_secret(crypto, &s, packet->version);
+	version = s.level == QUIC_CRYPTO_EARLY ? inq->version : packet->version;
+	err = quic_crypto_set_secret(crypto, &s, version);
 	memzero_explicit(s.secret, sizeof(s.secret));
 	if (err)
 		return err;
