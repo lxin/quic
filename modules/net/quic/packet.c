@@ -966,6 +966,51 @@ static int quic_packet_refuse_close_create_and_xmit(struct sock *sk,
 	return 0;
 }
 
+/* rfc9000#section-8.1.4: tokens that are provided in NEW_TOKEN frames SHOULD NOT
+ * be accepted multiple times.  Return true if a valid token was already used,
+ * and remember it.  A new token may rarely be taken as used, which only costs
+ * the client a Retry.
+ */
+static bool quic_packet_token_used(struct sock *sk, struct quic_data *token)
+{
+	struct quic_packet *packet = quic_packet(sk);
+	struct quic_token_filter *filter = packet->token_filter;
+	u64 now = quic_ktime_get_us();
+	bool used[2] = {true, true};
+	u32 i, j, hash;
+	u8 *tag;
+
+	if (!filter) {
+		filter = kvzalloc(sizeof(*filter), GFP_KERNEL);
+		if (!filter)
+			return true;
+		filter->time = now;
+		packet->token_filter = filter;
+	}
+
+	/* A half is kept for the lifetime of a token after its last use. */
+	for (i = 0; i < 2 && now - filter->time > QUIC_TOKEN_TIMEOUT_REGULAR;
+	     i++) {
+		filter->time += QUIC_TOKEN_TIMEOUT_REGULAR;
+		filter->cur = !filter->cur;
+		bitmap_zero(filter->bits[filter->cur], QUIC_TOKEN_FILTER_BITS);
+	}
+	if (i == 2) /* Both halves are empty. */
+		filter->time = now;
+
+	/* The AEAD tag is unique for each token, so use it as the hashes. */
+	tag = token->data + token->len - QUIC_TAG_LEN;
+	for (i = 0; i < QUIC_TOKEN_FILTER_HASHES; i++) {
+		hash = get_unaligned((u32 *)tag + i) >>
+		       (32 - QUIC_TOKEN_FILTER_SHIFT);
+		for (j = 0; j < 2; j++)
+			if (!test_bit(hash, filter->bits[j]))
+				used[j] = false;
+		__set_bit(hash, filter->bits[filter->cur]);
+	}
+	return used[0] || used[1];
+}
+
 /* Process an incoming packet on a listening QUIC socket.
  *
  * Depending on the packet type and state, this may involve creating a request
@@ -1174,6 +1219,8 @@ static int quic_packet_listen_process(struct sock *sk, struct sk_buff *skb,
 		err = quic_crypto_verify_token(crypto, &saddr, sizeof(saddr),
 					       &odcid, token.data, token.len,
 					       quic_cong(sk)->initial_srtt);
+		if (!err && !retry && quic_packet_token_used(sk, &token))
+			err = -EINVAL;
 		if (err) {
 			if (!retry) {
 				err = quic_packet_retry_create_and_xmit(sk);
@@ -3201,4 +3248,6 @@ void quic_packet_free(struct sock *sk)
 	flush_work(quic_work(sk));
 	__skb_queue_purge(&packet->deferred_list);
 	__skb_queue_purge(&packet->backlog_list);
+	kvfree(packet->token_filter);
+	packet->token_filter = NULL;
 }
