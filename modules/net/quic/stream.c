@@ -22,7 +22,7 @@ static bool quic_stream_id_valid(s64 stream_id, bool is_serv, bool send)
 {
 	u8 type = (stream_id & QUIC_STREAM_TYPE_MASK);
 
-	if (stream_id < 0)
+	if (stream_id < 0 || stream_id > (s64)QUIC_VARINT_8BYTE_MAX)
 		return false;
 
 	if (send) {
