@@ -1260,9 +1260,9 @@ static void quic_outq_psent_retransmit_frames(struct sock *sk,
  * Identify and mark packets as lost in the specified packet number space.
  * This function scans sent packets and moves those considered lost back to the
  * send queue. It updates loss time, congestion control state, inflight bytes,
- * and the send window accordingly.
+ * and the send window accordingly.  Returns true if a packet was lost.
  */
-void quic_outq_retransmit_mark(struct sock *sk, u8 level)
+bool quic_outq_retransmit_mark(struct sock *sk, u8 level)
 {
 	struct quic_pnspace *space = quic_pnspace(sk, level);
 	struct quic_outqueue *outq = quic_outq(sk);
@@ -1271,6 +1271,7 @@ void quic_outq_retransmit_mark(struct sock *sk, u8 level)
 	struct quic_packet_sent *sent, *next;
 	s64 max = space->max_pn_acked_seen;
 	u64 delay = cong->loss_delay;
+	bool lost = false;
 
 	space->loss_time = 0;
 	cong->time = quic_ktime_get_us();
@@ -1328,7 +1329,9 @@ void quic_outq_retransmit_mark(struct sock *sk, u8 level)
 
 		list_del(&sent->list);
 		kfree(sent);
+		lost = true;
 	}
+	return lost;
 }
 
 /* Requeue all outstanding packets of a space for retransmission, e.g. on a

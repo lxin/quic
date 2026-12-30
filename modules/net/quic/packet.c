@@ -1760,6 +1760,7 @@ static int quic_packet_handshake_process(struct sock *sk, struct sk_buff *skb,
 	struct quic_pnspace *space;
 	s64 prev_max_pn;
 	int err = 0;
+	bool lost;
 
 	if (cb->errcode) /* Re-entered after backlog scheduling. */
 		return quic_packet_process_error(sk, skb, err);
@@ -1929,8 +1930,14 @@ skip:
 			 * packets and a PTO to ensure acknowledgments are
 			 * received.
 			 */
-			quic_outq_retransmit_mark(sk, cb->level);
+			lost = quic_outq_retransmit_mark(sk, cb->level);
 			quic_outq_update_loss_timer(sk);
+			/* Send lost data, or data that was waiting for the
+			 * congestion window, now: an ACK-only packet arms no
+			 * timer, and there may be nothing in flight.
+			 */
+			if (lost || cong->window_limited)
+				ack_immediate = true;
 		}
 
 		/* rfc9000#section-7.2: Upon first receiving an Initial or Retry
@@ -1978,6 +1985,8 @@ next:
 		 */
 		paths->blocked = 0;
 		quic_outq_update_loss_timer(sk);
+		accepted = true;
+		ack_immediate = true;
 	}
 	if (accepted)
 		quic_packet_process_done(sk, ack_immediate, ack_eliciting, gfp);
