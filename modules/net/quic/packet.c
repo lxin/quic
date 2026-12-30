@@ -729,7 +729,7 @@ static int quic_packet_retry_create_and_xmit(struct sock *sk)
 	 * initial packet.
 	 */
 	err = quic_crypto_generate_token(crypto, da, sizeof(*da), &packet->dcid,
-					 buf, &tlen);
+					 packet->version, buf, &tlen);
 	if (err)
 		return err;
 
@@ -1172,7 +1172,8 @@ static int quic_packet_listen_process(struct sock *sk, struct sk_buff *skb,
 		/* Verify Token. */
 		crypto = quic_crypto(sk, QUIC_CRYPTO_INITIAL);
 		err = quic_crypto_verify_token(crypto, &saddr, sizeof(saddr),
-					       &odcid, token.data, token.len,
+					       &odcid, version, token.data,
+					       token.len,
 					       quic_cong(sk)->initial_srtt);
 		if (err) {
 			if (!retry) {

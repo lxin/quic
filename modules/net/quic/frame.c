@@ -217,6 +217,7 @@ quic_frame_new_token_create(struct sock *sk, void *data, u16 type, gfp_t gfp)
 	/* Generate token into buf; includes client's address and conn ID. */
 	err = quic_crypto_generate_token(crypto, &daddr, sizeof(daddr),
 					 quic_conn_id_active(id_set),
+					 quic_packet(sk)->version,
 					 buf, &tlen);
 	if (err)
 		return ERR_PTR(err);
