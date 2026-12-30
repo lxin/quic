@@ -542,7 +542,14 @@ int quic_inq_handshake_recv(struct sock *sk, struct quic_frame *frame,
 		return -EINVAL;
 	}
 
-	if (crypto_offset < offset) {
+	if (offset <= crypto_offset) {
+		/* It fills the gap: allow the same room as for the data that
+		 * is waiting for it.
+		 */
+		if (crypto->recv_frags)
+			rcvbuf += QUIC_INQ_CRYPTO_OOO_MIN *
+				  (1 + sizeof(*frame));
+	} else {
 		/* offset < 2^62 and bytes < 2^16: no overflow. */
 		dist = offset + frame->bytes - crypto_offset;
 		if (dist > QUIC_INQ_CRYPTO_OOO_MAX) {
