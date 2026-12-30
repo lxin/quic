@@ -3,18 +3,45 @@
 
 #include "socket.h"
 
+/* Path 0 uses the socket's original application packet number space. */
+static struct quic_pnspace *
+quic_mp_init_path(struct sock *sk, u8 path_id, gfp_t gfp)
+{
+	struct quic_multipath *mp = quic_multipath(quic_paths(sk));
+	struct quic_pnspace *space;
+
+	space = quic_pnspace(sk, QUIC_CRYPTO_APP, path_id);
+	if (!path_id || space)
+		return space;
+
+	space = kzalloc_obj(*space, gfp);
+	if (!space)
+		return ERR_PTR(-ENOMEM);
+	if (quic_pnspace_init(space, gfp)) {
+		kfree(space);
+		return ERR_PTR(-ENOMEM);
+	}
+	space->path_id = path_id;
+	mp->space[path_id - 1] = space;
+	return space;
+}
+
 struct quic_pnspace *quic_mp_recv_path(struct sock *sk, struct quic_skb_cb *cb,
 				       gfp_t gfp)
 {
 	struct quic_path_group *paths = quic_paths(sk);
 	u8 path_id = quic_path_id(cb->path);
+	struct quic_pnspace *space;
 
 	/* Actual traffic requires a common path ID (RFC 10069, 3). */
 	if (path_id && !quic_mp_allowed(paths, path_id)) {
 		cb->errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
 		return ERR_PTR(-EINVAL);
 	}
-	return quic_pnspace(sk, QUIC_CRYPTO_APP);
+	space = quic_mp_init_path(sk, path_id, gfp);
+	if (IS_ERR(space))
+		cb->errcode = QUIC_TRANSPORT_ERROR_INTERNAL;
+	return space;
 }
 
 int quic_mp_parse_cid_path(struct quic_frame *frame, u8 **p, u32 *len,
@@ -30,4 +57,38 @@ int quic_mp_parse_cid_path(struct quic_frame *frame, u8 **p, u32 *len,
 	}
 	*path_id = id;
 	return 0;
+}
+
+static bool quic_mp_has_conn_ids(struct sock *sk, u8 path_id)
+{
+	return quic_conn_id_active(quic_source(sk), path_id) &&
+	       quic_conn_id_active(quic_dest(sk), path_id);
+}
+
+int quic_mp_prepare_path(struct sock *sk, u8 path_id)
+{
+	struct quic_path_group *paths = quic_paths(sk);
+
+	if (path_id && !quic_mp_allowed(paths, path_id))
+		return -EAGAIN;
+	if (path_id && !quic_mp_has_conn_ids(sk, path_id))
+		return -EAGAIN;
+	return PTR_ERR_OR_ZERO(quic_mp_init_path(sk, path_id, GFP_ATOMIC));
+}
+
+void quic_mp_free(struct sock *sk)
+{
+	struct quic_multipath *mp = quic_multipath(quic_paths(sk));
+	struct quic_pnspace *space;
+	u8 i;
+
+	if (!mp)
+		return;
+	for (i = 0; i < ARRAY_SIZE(mp->space); i++) {
+		space = mp->space[i];
+		if (!space)
+			continue;
+		quic_pnspace_free(space);
+		kfree(space);
+	}
 }

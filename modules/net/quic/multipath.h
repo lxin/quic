@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* MPQUIC: Multipath for QUIC (RFC 10069). */
 
+#define quic_for_each_path(__paths, __id, __start)	\
+	for (__id = __start; __id <= (__paths)->max_path_id; __id++)
+
 struct quic_path_group;
 struct quic_frame;
 
@@ -41,3 +44,6 @@ struct quic_pnspace *quic_mp_recv_path(struct sock *sk, struct quic_skb_cb *cb,
 
 int quic_mp_parse_cid_path(struct quic_frame *frame, u8 **p, u32 *len,
 			   u8 *path_id, u32 limit);
+
+int quic_mp_prepare_path(struct sock *sk, u8 path_id);
+void quic_mp_free(struct sock *sk);

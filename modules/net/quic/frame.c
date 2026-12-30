@@ -63,7 +63,7 @@ quic_frame_ack_create(struct sock *sk, void *data, u16 type, gfp_t gfp)
 
 	if (path_ack)
 		path_id = info->path_id;
-	space = quic_pnspace(sk, level);
+	space = quic_pnspace(sk, level, path_id);
 	/* If ECN counts are present, use ACK_ECN frame type. */
 	type += quic_pnspace_has_ecn_local(space);
 	/* Collect gap-based ACK blocks from the PN space. */
@@ -1278,7 +1278,7 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 	    !quic_get_var(&p, &len, &first_range))
 		return -EBADMSG;
 
-	space = quic_pnspace(sk, level);
+	space = quic_pnspace(sk, level, path_id);
 	if (space && (s64)largest >= space->next_pn) {
 		/* rfc9000#section-13.1:
 		 *
@@ -1368,7 +1368,8 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 	cong->window_limited = outq->inflight + cong->mss > outq->window;
 
 	/* ACK all parsed ranges in one pass. */
-	quic_outq_transmitted_sack(sk, level, ranges, nr, delay, &time, gfp);
+	quic_outq_transmitted_sack(sk, level, path_id, ranges, nr, delay, &time,
+				   gfp);
 	quic_pnspace_set_max_pn_acked_seen(space, ranges[0].largest);
 
 	if (!time) /* No RTT/ECN processing if nothing was acked. */

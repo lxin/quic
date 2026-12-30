@@ -254,7 +254,7 @@ u64 quic_outq_wspace(struct sock *sk, struct quic_stream *stream)
 /* Sends stream data frames. */
 static void quic_outq_transmit_stream(struct sock *sk, gfp_t gfp)
 {
-	struct quic_pnspace *space = quic_pnspace(sk, QUIC_CRYPTO_APP);
+	struct quic_pnspace *space = quic_pnspace(sk, QUIC_CRYPTO_APP, 0);
 	struct quic_packet *packet = quic_packet(sk);
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_frame *frame, *next;
@@ -619,7 +619,7 @@ void quic_outq_packet_sent_tail(struct sock *sk, struct quic_packet_sent *sent)
 /* Transmit a probe packet (PING frame with padding) to assist with PLPMTUD. */
 void quic_outq_transmit_probe(struct sock *sk, gfp_t gfp)
 {
-	struct quic_pnspace *space = quic_pnspace(sk, QUIC_CRYPTO_APP);
+	struct quic_pnspace *space = quic_pnspace(sk, QUIC_CRYPTO_APP, 0);
 	struct quic_path_group *paths = quic_paths(sk);
 	u32 taglen = quic_packet(sk)->taglen;
 	struct quic_probeinfo info = {};
@@ -784,11 +784,12 @@ static bool quic_outq_peer_validated(struct sock *sk)
  * current PTO, which includes max_ack_delay once confirmed.  inq->timeout
  * is separate from the max_idle_timeout parameter, so raise it here.
  */
-static void quic_outq_sync_timeouts(struct sock *sk, u32 pto, u8 level)
+static void quic_outq_sync_timeouts(struct sock *sk, u32 pto, u8 level,
+				    struct quic_pnspace *space)
 {
 	struct quic_inqueue *inq = quic_inq(sk);
 
-	quic_pnspace(sk, level)->max_time_limit = pto * 2;
+	space->max_time_limit = pto * 2;
 	quic_crypto(sk, level)->key_update_time = pto * 2;
 
 	if (!inq->timeout)
@@ -805,11 +806,11 @@ static void quic_outq_sync_timeouts(struct sock *sk, u32 pto, u8 level)
  * congestion control and RTT measurements, removes acknowledged packets from
  * tracking, and adjusts send window and pacing accordingly.
  */
-void quic_outq_transmitted_sack(struct sock *sk, u8 level,
+void quic_outq_transmitted_sack(struct sock *sk, u8 level, u8 path_id,
 				struct quic_ack_range *ranges, int nr,
 				u32 ack_delay, u64 *largest_time, gfp_t gfp)
 {
-	struct quic_pnspace *space = quic_pnspace(sk, level);
+	struct quic_pnspace *space = quic_pnspace(sk, level, path_id);
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_cong *cong = quic_cong(sk);
 	struct quic_packet_sent *sent, *prev;
@@ -875,7 +876,7 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level,
 		if (sent->number == ranges[0].largest) {
 			/* Update RTT if largest acknowledged is newly ACKed. */
 			quic_cong_rtt_update(cong, sent->sent_time, ack_delay);
-			quic_outq_sync_timeouts(sk, cong->pto, level);
+			quic_outq_sync_timeouts(sk, cong->pto, level, space);
 		}
 		/* Call cong.on_packet_acked() and sync send window. */
 		quic_cong_on_packet_acked(cong, sent->sent_time, sent->len,
@@ -899,8 +900,10 @@ void quic_outq_transmitted_sack(struct sock *sk, u8 level,
 	/* Reset pto_count unless the client is unsure if the server has
 	 * validated the client's address.
 	 */
-	if (quic_outq_peer_validated(sk))
+	if (quic_outq_peer_validated(sk)) {
 		outq->pto_count = 0;
+		space->pto_count = 0;
+	}
 	quic_cong_pace_update(cong, READ_ONCE(sk->sk_max_pacing_rate));
 }
 
@@ -914,7 +917,7 @@ static void quic_outq_psent_list_purge(struct sock *sk, u8 level, gfp_t gfp)
 		if (level != QUIC_CRYPTO_MAX && level != sent->level)
 			continue;
 
-		space = quic_pnspace(sk, sent->level);
+		space = quic_pnspace(sk, sent->level, sent->path_id);
 		space->inflight -= sent->len;
 		outq->inflight -= sent->len;
 		quic_outq_psent_sack_frames(sk, sent, gfp);
@@ -986,7 +989,7 @@ void quic_outq_list_purge(struct sock *sk, struct list_head *head,
  */
 void quic_outq_space_discard(struct sock *sk, u8 level, gfp_t gfp)
 {
-	struct quic_pnspace *space = quic_pnspace(sk, level);
+	struct quic_pnspace *space = quic_pnspace(sk, level, 0);
 	struct quic_crypto *crypto = quic_crypto(sk, level);
 	struct quic_outqueue *outq = quic_outq(sk);
 
@@ -1013,19 +1016,21 @@ void quic_outq_space_discard(struct sock *sk, u8 level, gfp_t gfp)
  * Initial, Handshake, and Application. Return the earliest loss time and
  * update the level to indicate which packet number space it belongs to.
  */
-static u64 quic_outq_get_loss_time(struct sock *sk, u8 *level)
+static u64 quic_outq_get_loss_time(struct sock *sk, u8 *level, u8 *path_id)
 {
 	struct quic_pnspace *s;
 	u64 time, t;
+	u8 id;
 
 	/* Start with Initial packet number space loss time. */
-	s = quic_pnspace(sk, QUIC_CRYPTO_INITIAL);
+	s = quic_pnspace(sk, QUIC_CRYPTO_INITIAL, 0);
 	t = s->loss_time;
 	time = t;
 	*level = QUIC_CRYPTO_INITIAL;
+	*path_id = 0;
 
 	/* Check Handshake packet number space for an earlier loss time. */
-	s = quic_pnspace(sk, QUIC_CRYPTO_HANDSHAKE);
+	s = quic_pnspace(sk, QUIC_CRYPTO_HANDSHAKE, 0);
 	t = s->loss_time;
 	if (t && (!time || time > t)) {
 		time = t;
@@ -1033,11 +1038,16 @@ static u64 quic_outq_get_loss_time(struct sock *sk, u8 *level)
 	}
 
 	/* Check App packet number space for an even earlier loss time. */
-	s = quic_pnspace(sk, QUIC_CRYPTO_APP);
-	t = s->loss_time;
-	if (t && (!time || time > t)) {
-		time = t;
-		*level = QUIC_CRYPTO_APP;
+	quic_for_each_path(quic_paths(sk), id, 0) {
+		s = quic_pnspace(sk, QUIC_CRYPTO_APP, id);
+		if (!s)
+			continue;
+		t = s->loss_time;
+		if (t && (!time || time > t)) {
+			time = t;
+			*level = QUIC_CRYPTO_APP;
+			*path_id = id;
+		}
 	}
 
 	return time;
@@ -1049,17 +1059,21 @@ static u64 quic_outq_get_loss_time(struct sock *sk, u8 *level)
  * number spaces.  Returns the time at which the PTO expires and updates the
  * level indicating the packet number space associated with the PTO timer.
  */
-static u64 quic_outq_get_pto_time(struct sock *sk, u8 *level)
+static u64 quic_outq_get_pto_time(struct sock *sk, u8 *level, u8 *path_id)
 {
 	u64 duration, t, time = 0, now = quic_ktime_get_us();
+	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_pnspace *s;
+	u8 id;
 
 	/* PTO duration scaled by (2 ^ pto_count). */
 	duration = (u64)quic_cong(sk)->pto * BIT(outq->pto_count);
 
+	*path_id = 0;
+
 	/* Check Initial packet space PTO expiration time. */
-	s = quic_pnspace(sk, QUIC_CRYPTO_INITIAL);
+	s = quic_pnspace(sk, QUIC_CRYPTO_INITIAL, 0);
 	if (s->inflight) {
 		t = s->last_sent_time + duration;
 		time = t;
@@ -1067,7 +1081,7 @@ static u64 quic_outq_get_pto_time(struct sock *sk, u8 *level)
 	}
 
 	/* Check Handshake packet space PTO expiration and choose earliest. */
-	s = quic_pnspace(sk, QUIC_CRYPTO_HANDSHAKE);
+	s = quic_pnspace(sk, QUIC_CRYPTO_HANDSHAKE, 0);
 	if (s->inflight) {
 		t = s->last_sent_time + duration;
 		if (!time || time > t) {
@@ -1084,7 +1098,8 @@ static u64 quic_outq_get_pto_time(struct sock *sk, u8 *level)
 	 * flight (e.g.  only 0-RTT data), and only while it still has keys to
 	 * send the probe.
 	 */
-	if (!quic_is_serv(sk) && !quic_paths(sk)->validated) {
+	if (!quic_is_confirmed(sk) &&
+	    !quic_is_serv(sk) && !quic_paths(sk)->validated) {
 		if (quic_crypto(sk, QUIC_CRYPTO_HANDSHAKE)->send_ready)
 			*level = QUIC_CRYPTO_HANDSHAKE;
 		else if (quic_crypto(sk, QUIC_CRYPTO_INITIAL)->send_ready)
@@ -1099,13 +1114,16 @@ static u64 quic_outq_get_pto_time(struct sock *sk, u8 *level)
 		return time;
 
 	/* Check Application packet space PTO expiration time. */
-	s =  quic_pnspace(sk, QUIC_CRYPTO_APP);
-	if (s->inflight) {
-		duration += (outq->max_ack_delay * BIT(outq->pto_count));
-		t = s->last_sent_time + duration;
+	quic_for_each_path(paths, id, 0) {
+		s = quic_pnspace(sk, QUIC_CRYPTO_APP, id);
+		if (!s || !s->inflight)
+			continue;
+		duration = (u64)quic_cong(sk)->pto + outq->max_ack_delay;
+		t = s->last_sent_time + duration * BIT(s->pto_count);
 		if (!time || time > t) {
 			time = t;
 			*level = QUIC_CRYPTO_APP;
+			*path_id = id;
 		}
 	}
 
@@ -1124,16 +1142,17 @@ void quic_outq_update_loss_timer(struct sock *sk)
 	u64 t = jiffies_to_usecs(1), time, now = quic_ktime_get_us();
 	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_outqueue *outq = quic_outq(sk);
+	u8 path_id;
 	u8 level;
 
-	time = quic_outq_get_loss_time(sk, &level);
+	time = quic_outq_get_loss_time(sk, &level, &path_id);
 	if (time)
 		goto out;
 
 	if ((!outq->inflight && quic_outq_peer_validated(sk)) || paths->blocked)
 		return quic_timer_stop(sk, QUIC_TIMER_LOSS);
 
-	time = quic_outq_get_pto_time(sk, &level);
+	time = quic_outq_get_pto_time(sk, &level, &path_id);
 	if (!time)
 		return quic_timer_stop(sk, QUIC_TIMER_LOSS);
 
@@ -1264,9 +1283,9 @@ static void quic_outq_psent_retransmit_frames(struct sock *sk,
  * send queue. It updates loss time, congestion control state, inflight bytes,
  * and the send window accordingly.  Returns true if a packet was lost.
  */
-bool quic_outq_retransmit_mark(struct sock *sk, u8 level)
+bool quic_outq_retransmit_mark(struct sock *sk, u8 level, u8 path_id)
 {
-	struct quic_pnspace *space = quic_pnspace(sk, level);
+	struct quic_pnspace *space = quic_pnspace(sk, level, path_id);
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_cong *cong = quic_cong(sk);
 	s64 probe = quic_paths(sk)->pl.number;
@@ -1342,7 +1361,7 @@ bool quic_outq_retransmit_mark(struct sock *sk, u8 level)
  */
 void quic_outq_retransmit_all(struct sock *sk, u8 level)
 {
-	struct quic_pnspace *space = quic_pnspace(sk, level);
+	struct quic_pnspace *space = quic_pnspace(sk, level, 0);
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_packet_sent *sent, *next;
 	struct quic_frame *last[2] = {};
@@ -1377,7 +1396,7 @@ void quic_outq_retransmit_list(struct sock *sk, struct list_head *head)
 	struct quic_pnspace *space;
 	int len = 0, bytes = 0;
 
-	space = quic_pnspace(sk, packet->level);
+	space = quic_pnspace(sk, packet->level, quic_path_id(packet->path));
 	/* Clear transmitted bit and put them in queue for transmitting. */
 	list_for_each_entry_safe(frame, next, head, list) {
 		list_del_init(&frame->list);
@@ -1414,17 +1433,18 @@ void quic_outq_transmit_pto(struct sock *sk)
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_probeinfo info = {};
 	gfp_t gfp = GFP_ATOMIC;
+	u8 path_id;
 	u64 time;
 	int sent;
 	u8 level;
 
 	/* Retransmit frames if any loss time set */
-	time = quic_outq_get_loss_time(sk, &level);
+	time = quic_outq_get_loss_time(sk, &level, &path_id);
 	if (time) {
 		/* Move frames from lost packets back to the send queue, update
 		 * the loss detection timer, and retransmit the frames.
 		 */
-		quic_outq_retransmit_mark(sk, level);
+		quic_outq_retransmit_mark(sk, level, path_id);
 		quic_outq_update_loss_timer(sk);
 		quic_outq_transmit(sk, gfp);
 		return;
@@ -1442,7 +1462,7 @@ void quic_outq_transmit_pto(struct sock *sk)
 		return quic_timer_stop(sk, QUIC_TIMER_LOSS);
 
 	/* No loss detected, get PTO time and associated packet number space. */
-	if (!quic_outq_get_pto_time(sk, &level))
+	if (!quic_outq_get_pto_time(sk, &level, &path_id))
 		return quic_timer_stop(sk, QUIC_TIMER_LOSS);
 
 	/* Attempt to send one ACK-eliciting probe packets for PTO. */
@@ -1470,8 +1490,14 @@ void quic_outq_transmit_pto(struct sock *sk)
 	quic_outq_transmit_frame(sk, QUIC_FRAME_PING, &info, 0, false, gfp);
 
 out:
-	if (outq->pto_count < QUIC_MAX_PTO_COUNT)
+	if (level == QUIC_CRYPTO_APP) {
+		struct quic_pnspace *space = quic_pnspace(sk, level, path_id);
+
+		if (space->pto_count < QUIC_MAX_PTO_COUNT)
+			space->pto_count++;
+	} else if (outq->pto_count < QUIC_MAX_PTO_COUNT) {
 		outq->pto_count++; /* Used in quic_outq_get_pto_time(). */
+	}
 	quic_outq_update_loss_timer(sk);
 }
 
@@ -1542,7 +1568,7 @@ int quic_outq_probe_path_alt(struct sock *sk, bool cork, gfp_t gfp)
  */
 void quic_outq_update_path(struct sock *sk)
 {
-	struct quic_pnspace *space = quic_pnspace(sk, QUIC_CRYPTO_APP);
+	struct quic_pnspace *space = quic_pnspace(sk, QUIC_CRYPTO_APP, 0);
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_frame *pos;
 
@@ -1749,13 +1775,20 @@ void quic_outq_send_acks(struct sock *sk, u8 level, gfp_t gfp)
 	struct quic_pathinfo info = { .value = level };
 	struct quic_pnspace *space;
 	u16 type = QUIC_FRAME_ACK;
-	u8 slot;
+	u8 slot, id;
 
-	space = quic_pnspace(sk, level);
-	if (!space->need_sack)
-		return;
-
-	slot = space->sack_path;
-	if (!quic_outq_transmit_frame(sk, type, &info, slot, true, gfp))
+	if (level == QUIC_CRYPTO_APP && quic_paths(sk)->multipath_enabled)
+		type = QUIC_FRAME_PATH_ACK;
+	quic_for_each_path(quic_paths(sk), id, 0) {
+		if (id && level != QUIC_CRYPTO_APP)
+			break;
+		space = quic_pnspace(sk, level, id);
+		if (!space || !space->need_sack)
+			continue;
+		info.path_id = id;
+		slot = id ? quic_slot_id(id) : space->sack_path;
+		if (quic_outq_transmit_frame(sk, type, &info, slot, true, gfp))
+			continue;
 		space->need_sack = 0;
+	}
 }

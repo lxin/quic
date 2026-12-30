@@ -91,6 +91,7 @@ struct quic_path {
 struct quic_multipath {
 	struct quic_path path[QUIC_PATH_SLOTS - 2];
 	struct quic_pmtu_info mtu[QUIC_PATH_SLOTS - 2];
+	struct quic_pnspace *space[QUIC_MAX_PATHS - 1];
 };
 
 struct quic_path_group {

@@ -173,9 +173,18 @@ static inline struct quic_cong *quic_cong(const struct sock *sk)
 	return &quic_sk(sk)->cong;
 }
 
-static inline struct quic_pnspace *quic_pnspace(const struct sock *sk, u8 level)
+static inline struct quic_pnspace *quic_pnspace(const struct sock *sk, u8 level,
+						u8 path_id)
 {
-	return quic_sk(sk)->space[level % QUIC_CRYPTO_EARLY];
+	struct quic_sock *qs = quic_sk(sk);
+	struct quic_multipath *mp;
+
+	/* 0-RTT and 1-RTT share the application packet number space. */
+	level %= QUIC_CRYPTO_EARLY;
+	if (!path_id || level != QUIC_CRYPTO_APP)
+		return qs->space[level];
+	mp = quic_multipath(&qs->paths);
+	return mp ? mp->space[path_id - 1] : NULL;
 }
 
 static inline struct quic_crypto *quic_crypto(const struct sock *sk, u8 level)

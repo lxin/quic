@@ -138,7 +138,7 @@ bool quic_accept_sock_exists(struct sock *sk, struct sk_buff *skb)
 	 * No matching socket could exist in this case.
 	 */
 	if (QUIC_SKB_CB(skb)->time >
-	    quic_pnspace(sk, QUIC_CRYPTO_INITIAL)->time)
+	    quic_pnspace(sk, QUIC_CRYPTO_INITIAL, 0)->time)
 		return exist;
 
 	/* Look up accepted socket matching packet addresses and DCID. */
@@ -592,12 +592,13 @@ static void quic_destroy_sock(struct sock *sk)
 	quic_inq_free(sk);
 
 	for (i = 0; i < QUIC_PNSPACE_MAX; i++) {
-		space = quic_pnspace(sk, i);
+		space = quic_pnspace(sk, i, 0);
 		if (!space)
 			continue;
 		quic_pnspace_free(space);
 		kfree(space);
 	}
+	quic_mp_free(sk);
 
 	slots = rcu_access_pointer(quic_paths(sk)->mp) ? QUIC_PATH_SLOTS : 2;
 	for (i = 0; i < slots; i++)
@@ -1948,7 +1949,7 @@ static struct sock *quic_accept(struct sock *sk, int flags, int *errp,
 	 * Used by quic_accept_sock_exists() to determine if a packet from
 	 * sk_backlog of listen socket predates this socket.
 	 */
-	quic_pnspace(sk, QUIC_CRYPTO_INITIAL)->time = quic_ktime_get_us();
+	quic_pnspace(sk, QUIC_CRYPTO_INITIAL, 0)->time = quic_ktime_get_us();
 	quic_request_sock_free(sk, req);
 out:
 	release_sock(sk);

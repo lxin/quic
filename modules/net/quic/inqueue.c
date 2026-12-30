@@ -54,7 +54,7 @@ static void quic_inq_rcharge(struct quic_frame *frame, struct sock *sk)
 void quic_inq_flow_control(struct sock *sk, struct quic_stream *stream,
 			   u32 bytes, gfp_t gfp)
 {
-	struct quic_pnspace *space = quic_pnspace(sk, QUIC_CRYPTO_APP);
+	struct quic_pnspace *space = quic_pnspace(sk, QUIC_CRYPTO_APP, 0);
 	struct quic_inqueue *inq = quic_inq(sk);
 	u8 transmit = 0;
 	u64 max_bytes;

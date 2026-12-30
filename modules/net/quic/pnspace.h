@@ -68,6 +68,7 @@ struct quic_pnspace {
 	u8  sack_path;         /* Path used for sending the SACK frame */
 	u8  sack_pending;      /* Delayed ACK pending */
 	u8  path_id;           /* RFC 10069 path for this 1-RTT PN space */
+	u8  pto_count;         /* PTO backoff for this path */
 
 	s64 last_max_pn_seen; /* Largest PN seen before pn_map advance */
 	u64 last_max_pn_time; /* Timestamp last_max_pn_seen was received */
@@ -106,6 +107,12 @@ static inline void quic_pnspace_set_base_pn(struct quic_pnspace *space, s64 pn)
 
 	space->max_pn_time = space->time;
 	space->last_max_pn_time = space->max_pn_time;
+}
+
+static inline bool quic_pnspace_new_gap(const struct quic_pnspace *space,
+					s64 pn)
+{
+	return space->base_pn != -1 && pn > space->max_pn_seen + 1;
 }
 
 static inline bool quic_pnspace_has_gap(const struct quic_pnspace *space)

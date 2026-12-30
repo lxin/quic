@@ -33,7 +33,6 @@ out:
 
 void quic_timer_sack_handler(struct sock *sk)
 {
-	struct quic_pnspace *space = quic_pnspace(sk, QUIC_CRYPTO_APP);
 	struct quic_inqueue *inq = quic_inq(sk);
 	struct quic_connection_close c = {};
 	gfp_t gfp = GFP_ATOMIC;
@@ -55,10 +54,19 @@ void quic_timer_sack_handler(struct sock *sk)
 		return;
 	}
 
-	if (inq->sack_flag == QUIC_SACK_FLAG_APP && space->sack_pending) {
-		space->need_sack = 1; /* Request APP-level ACK. */
-		space->sack_path = 0; /* Send ACK on active path. */
-		space->sack_pending = 0;
+	/* The earliest delayed ACK arms the timer shared by all paths. */
+	if (inq->sack_flag == QUIC_SACK_FLAG_APP) {
+		struct quic_pnspace *space;
+		u8 id;
+
+		quic_for_each_path(quic_paths(sk), id, 0) {
+			space = quic_pnspace(sk, QUIC_CRYPTO_APP, id);
+			if (!space || !space->sack_pending)
+				continue;
+			space->need_sack = 1;
+			space->sack_path = quic_slot_id(id);
+			space->sack_pending = 0;
+		}
 	}
 
 	/* Transmit queued frames, including ACKs. */

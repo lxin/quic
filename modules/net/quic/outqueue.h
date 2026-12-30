@@ -106,14 +106,14 @@ int quic_outq_stream_append(struct sock *sk, struct quic_msginfo *info,
 int quic_outq_probe_path_alt(struct sock *sk, bool cork, gfp_t gfp);
 int quic_outq_transmit(struct sock *sk, gfp_t gfp);
 
-void quic_outq_transmitted_sack(struct sock *sk, u8 level,
+void quic_outq_transmitted_sack(struct sock *sk, u8 level, u8 path_id,
 				struct quic_ack_range *ranges, int nr,
 				u32 ack_delay, u64 *largest_time, gfp_t gfp);
 void quic_outq_packet_sent_tail(struct sock *sk, struct quic_packet_sent *info);
 void quic_outq_transmitted_tail(struct sock *sk, struct quic_frame *frame);
 
 void quic_outq_retransmit_list(struct sock *sk, struct list_head *head);
-bool quic_outq_retransmit_mark(struct sock *sk, u8 level);
+bool quic_outq_retransmit_mark(struct sock *sk, u8 level, u8 path_id);
 void quic_outq_retransmit_all(struct sock *sk, u8 level);
 void quic_outq_update_loss_timer(struct sock *sk);
 
