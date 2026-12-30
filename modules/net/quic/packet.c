@@ -2025,20 +2025,30 @@ static void quic_packet_path_alt_process(struct sock *sk, struct sk_buff *skb,
 					 gfp_t gfp)
 {
 	struct quic_path_group *paths = quic_paths(sk);
+	struct quic_packet *packet = quic_packet(sk);
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
+	union quic_addr *da;
+	bool post_swap;
+
+	/* A non-probing packet received after the new path became active. */
+	post_swap = packet->non_probing &&
+		    quic_path_alt_state(paths, QUIC_PATH_ALT_SWAPPED);
 
 	if (cb->path) {
 		/* Start path probe for connection migration if an alternate
 		 * path is detected and connection migration has not yet been
-		 * initiated.
+		 * initiated.  Also do it if the peer still sends from its
+		 * previous address after the swap (rfc9000#section-9.3), or
+		 * nothing would arrive on the active path to complete it.
 		 */
-		if (quic_path_alt_state(paths, QUIC_PATH_ALT_NONE))
+		da = quic_path_daddr(paths, 0);
+		if (quic_path_alt_state(paths, QUIC_PATH_ALT_NONE) ||
+		    (post_swap && !quic_cmp_sk_addr(sk, &packet->saddr, da)))
 			quic_outq_probe_path_alt(sk, true, gfp);
 		return;
 	}
 
-	if (!quic_packet(sk)->non_probing ||
-	    !quic_path_alt_state(paths, QUIC_PATH_ALT_SWAPPED))
+	if (!post_swap)
 		return;
 
 	/* Connection migration is complete: free old path resources if this is
