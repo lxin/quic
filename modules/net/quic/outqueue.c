@@ -1410,6 +1410,7 @@ void quic_outq_transmit_pto(struct sock *sk)
 	struct quic_probeinfo info = {};
 	gfp_t gfp = GFP_ATOMIC;
 	u64 time;
+	int sent;
 	u8 level;
 
 	/* Retransmit frames if any loss time set */
@@ -1440,7 +1441,14 @@ void quic_outq_transmit_pto(struct sock *sk)
 		return quic_timer_stop(sk, QUIC_TIMER_LOSS);
 
 	/* Attempt to send one ACK-eliciting probe packets for PTO. */
-	if (quic_outq_transmit_single(sk, level, gfp))
+	sent = quic_outq_transmit_single(sk, level, gfp);
+	/* rfc9002#section-6.2.4: also probe the Initial space.  The peer can
+	 * not process Handshake packets if the Initial data was lost, and the
+	 * congestion window may not allow to send it again otherwise.
+	 */
+	if (level == QUIC_CRYPTO_HANDSHAKE)
+		quic_outq_transmit_single(sk, QUIC_CRYPTO_INITIAL, gfp);
+	if (sent)
 		goto out;
 
 	/* Blocked by the anti-amplification limit only now: a PING would stay
