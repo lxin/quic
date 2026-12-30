@@ -1648,6 +1648,11 @@ static int quic_packet_handshake_header_process(struct sock *sk,
 		err = quic_packet_get_token(&token, &p, &len); /* Read Token. */
 		if (err)
 			return err;
+		crypto = quic_crypto(sk, QUIC_CRYPTO_INITIAL);
+		if (crypto->discarded) {
+			err = -ENOKEY;
+			goto out;
+		}
 		if (!is_serv && token.len) {
 			/* rfc9000#section-17.2.2:
 			 *
@@ -1659,11 +1664,6 @@ static int quic_packet_handshake_header_process(struct sock *sk,
 			 */
 			cb->errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
 			return -EINVAL;
-		}
-		crypto = quic_crypto(sk, QUIC_CRYPTO_INITIAL);
-		if (crypto->discarded) {
-			err = -ENOKEY;
-			goto out;
 		}
 		packet->level = QUIC_CRYPTO_INITIAL;
 		break;
