@@ -1175,15 +1175,17 @@ void quic_outq_sync_window(struct sock *sk, u32 window)
 
 /* Put the timeout frame back to the corresponding outqueue for transmitting. */
 static void quic_outq_retransmit_frame(struct sock *sk,
-				       struct quic_frame *frame)
+				       struct quic_frame *frame,
+				       struct quic_frame **last)
 {
+	bool stream = quic_frame_stream(frame->type);
 	struct quic_outqueue *outq = quic_outq(sk);
-	u8 f_prio, p_prio, prio;
 	struct quic_frame *pos;
 	struct list_head *head;
+	u8 f_prio, p_prio;
 
 	head = &outq->control_list;
-	if (quic_frame_stream(frame->type)) {
+	if (stream) {
 		head = &outq->stream_list;
 
 		outq->stream_list_len += frame->len;
@@ -1198,8 +1200,12 @@ static void quic_outq_retransmit_frame(struct sock *sk,
 	 *   Non-ack-eliciting) frame already queued.
 	 */
 	f_prio = quic_level_prio(frame->level);
-	prio = quic_frame_prio(frame->type);
-	list_for_each_entry(pos, head, list) {
+	/* A loss batch normally arrives in first transmission order. */
+	pos = last[stream];
+	if (!pos || pos->level != frame->level || pos->number > frame->number)
+		pos = list_entry(head, struct quic_frame, list);
+	last[stream] = frame;
+	list_for_each_entry_continue(pos, head, list) {
 		p_prio = quic_level_prio(pos->level);
 
 		if (f_prio > p_prio)
@@ -1208,7 +1214,8 @@ static void quic_outq_retransmit_frame(struct sock *sk,
 			head = &pos->list;
 			break;
 		}
-		if (prio > quic_frame_prio(pos->type))
+		if (!stream && (quic_frame_ping(pos->type) ||
+				!quic_frame_ack_eliciting(pos->type)))
 			continue;
 		if (pos->number < 0 || frame->number < pos->number) {
 			head = &pos->list;
@@ -1223,7 +1230,8 @@ static void quic_outq_retransmit_frame(struct sock *sk,
  * is declared lost.
  */
 static void quic_outq_psent_retransmit_frames(struct sock *sk,
-					      struct quic_packet_sent *sent)
+					      struct quic_packet_sent *sent,
+					      struct quic_frame **last)
 {
 	struct quic_outqueue *outq = quic_outq(sk);
 	int len = 0, bytes = 0, i;
@@ -1249,7 +1257,7 @@ static void quic_outq_psent_retransmit_frames(struct sock *sk,
 		}
 		/* Clear transmitted bit and enqueue for transmitting. */
 		frame->transmitted = 0;
-		quic_outq_retransmit_frame(sk, frame);
+		quic_outq_retransmit_frame(sk, frame, last);
 	}
 	outq->unacked_bytes -= bytes;
 	quic_outq_data_wfree(len, sk);
@@ -1270,6 +1278,7 @@ bool quic_outq_retransmit_mark(struct sock *sk, u8 level)
 	s64 probe = quic_paths(sk)->pl.number;
 	struct quic_packet_sent *sent, *next;
 	s64 max = space->max_pn_acked_seen;
+	struct quic_frame *last[2] = {};
 	u64 delay = cong->loss_delay;
 	bool lost = false;
 
@@ -1312,7 +1321,7 @@ bool quic_outq_retransmit_mark(struct sock *sk, u8 level)
 		outq->inflight -= sent->len;
 		space->inflight -= sent->len;
 		/* Move frames from the lost packet back to the send queue. */
-		quic_outq_psent_retransmit_frames(sk, sent);
+		quic_outq_psent_retransmit_frames(sk, sent, last);
 
 		/* Call cong.on_packet_lost() and sync send window, except for
 		 * a lost PMTU probe (rfc9000#section-14.4).
@@ -1342,6 +1351,7 @@ void quic_outq_retransmit_all(struct sock *sk, u8 level)
 	struct quic_pnspace *space = quic_pnspace(sk, level);
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_packet_sent *sent, *next;
+	struct quic_frame *last[2] = {};
 
 	space->loss_time = 0;
 
@@ -1354,7 +1364,7 @@ void quic_outq_retransmit_all(struct sock *sk, u8 level)
 		outq->inflight -= sent->len;
 		space->inflight -= sent->len;
 		/* Move frames from the packet back to the send queue. */
-		quic_outq_psent_retransmit_frames(sk, sent);
+		quic_outq_psent_retransmit_frames(sk, sent, last);
 
 		list_del(&sent->list);
 		kfree(sent);
@@ -1369,6 +1379,7 @@ void quic_outq_retransmit_list(struct sock *sk, struct list_head *head)
 	struct quic_packet *packet = quic_packet(sk);
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_frame *frame, *next;
+	struct quic_frame *last[2] = {};
 	struct quic_pnspace *space;
 	int len = 0, bytes = 0;
 
@@ -1387,7 +1398,7 @@ void quic_outq_retransmit_list(struct sock *sk, struct list_head *head)
 			continue;
 		}
 		frame->transmitted = 0;
-		quic_outq_retransmit_frame(sk, frame);
+		quic_outq_retransmit_frame(sk, frame, last);
 	}
 	outq->unacked_bytes -= bytes;
 	quic_outq_data_wfree(len, sk);
