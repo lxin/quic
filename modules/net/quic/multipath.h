@@ -2,6 +2,7 @@
 /* MPQUIC: Multipath for QUIC (RFC 10069). */
 
 struct quic_path_group;
+struct quic_frame;
 
 static inline void quic_mp_cid_sent(struct quic_conn_id_set *ids, u8 path_id,
 				    struct sk_buff *skb)
@@ -37,3 +38,6 @@ static inline struct quic_path *quic_path(struct quic_path_group *paths,
 
 struct quic_pnspace *quic_mp_recv_path(struct sock *sk, struct quic_skb_cb *cb,
 				       gfp_t gfp);
+
+int quic_mp_parse_cid_path(struct quic_frame *frame, u8 **p, u32 *len,
+			   u8 *path_id, u32 limit);

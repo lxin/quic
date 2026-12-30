@@ -43,6 +43,8 @@ enum {
 	QUIC_FRAME_HANDSHAKE_DONE = 0x1e,
 	QUIC_FRAME_DATAGRAM = 0x30, /* RFC 9221 */
 	QUIC_FRAME_DATAGRAM_LEN = 0x31,
+	QUIC_FRAME_PATH_ACK = 0x3e,
+	QUIC_FRAME_PATH_ACK_ECN = 0x3f,
 	QUIC_FRAME_MAX = QUIC_FRAME_DATAGRAM_LEN,
 };
 
@@ -154,9 +156,14 @@ static inline bool quic_frame_stream(u16 type)
 	return type >= QUIC_FRAME_STREAM && type < QUIC_FRAME_MAX_DATA;
 }
 
-static inline bool quic_frame_sack(u16 type)
+static inline bool quic_frame_path_ack(u64 type)
 {
-	return type == QUIC_FRAME_ACK || type == QUIC_FRAME_ACK_ECN;
+	return type == QUIC_FRAME_PATH_ACK || type == QUIC_FRAME_PATH_ACK_ECN;
+}
+
+static inline bool quic_frame_ack_ecn(u16 type)
+{
+	return type == QUIC_FRAME_ACK_ECN || type == QUIC_FRAME_PATH_ACK_ECN;
 }
 
 static inline bool quic_frame_ping(u16 type)

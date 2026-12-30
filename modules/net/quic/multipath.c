@@ -16,3 +16,18 @@ struct quic_pnspace *quic_mp_recv_path(struct sock *sk, struct quic_skb_cb *cb,
 	}
 	return quic_pnspace(sk, QUIC_CRYPTO_APP);
 }
+
+int quic_mp_parse_cid_path(struct quic_frame *frame, u8 **p, u32 *len,
+			   u8 *path_id, u32 limit)
+{
+	u64 id;
+
+	if (!quic_get_var(p, len, &id))
+		return -EBADMSG;
+	if (id > limit) {
+		frame->errcode = QUIC_TRANSPORT_ERROR_PROTOCOL_VIOLATION;
+		return -EINVAL;
+	}
+	*path_id = id;
+	return 0;
+}

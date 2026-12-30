@@ -52,12 +52,17 @@ quic_frame_ack_create(struct sock *sk, void *data, u16 type, gfp_t gfp)
 {
 	struct quic_gap_ack_block gabs[QUIC_PN_MAP_MAX_GABS];
 	u64 largest, smallest, range, delay, *ecn_count;
+	bool path_ack = quic_frame_path_ack(type);
 	struct quic_inqueue *inq = quic_inq(sk);
-	u8 *p, level = *((u8 *)data);
+	struct quic_pathinfo *info = data;
+	u8 *p, level = info->value;
 	struct quic_pnspace *space;
 	u32 frame_len, num_gabs, i;
 	struct quic_frame *frame;
+	u8 path_id = 0;
 
+	if (path_ack)
+		path_id = info->path_id;
 	space = quic_pnspace(sk, level);
 	/* If ECN counts are present, use ACK_ECN frame type. */
 	type += quic_pnspace_has_ecn_local(space);
@@ -82,10 +87,14 @@ quic_frame_ack_create(struct sock *sk, void *data, u16 type, gfp_t gfp)
 		    quic_var_len(num_gabs) + quic_var_len(range) +
 		    quic_var_len(QUIC_PN_MAP_SIZE) * 2 * num_gabs +
 		    sizeof(*ecn_count) * QUIC_ECN_MAX;
+	if (path_ack)
+		frame_len += quic_var_len(path_id);
 	frame = quic_frame_alloc(frame_len, NULL, gfp);
 	if (!frame)
 		return ERR_PTR(-ENOMEM);
 	p = quic_put_var(frame->data, type);
+	if (path_ack)
+		p = quic_put_var(p, path_id);
 	p = quic_put_var(p, largest); /* Largest Acknowledged. */
 	p = quic_put_var(p, delay); /* ACK Delay. */
 	p = quic_put_var(p, num_gabs); /* ACK Count. */
@@ -105,7 +114,7 @@ quic_frame_ack_create(struct sock *sk, void *data, u16 type, gfp_t gfp)
 		range = largest - space->min_pn_seen;
 		p = quic_put_var(p, range); /* ACK Range Length. */
 	}
-	if (type == QUIC_FRAME_ACK_ECN) {
+	if (quic_frame_ack_ecn(type)) {
 		ecn_count = space->ecn_count[QUIC_ECN_LOCAL];
 		p = quic_put_var(p, ecn_count[QUIC_ECN_ECT0]); /* ECT0 Count. */
 		p = quic_put_var(p, ecn_count[QUIC_ECN_ECT1]); /* ECT1 Count. */
@@ -1252,7 +1261,16 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 	struct quic_pnspace *space;
 	u32 len = frame->len;
 	s64 max_pn_acked;
+	u8 path_id = 0;
 	int nr = 0;
+	int err;
+
+	if (quic_frame_path_ack(type)) {
+		err = quic_mp_parse_cid_path(frame, &p, &len, &path_id,
+					     quic_paths(sk)->max_path_id);
+		if (err)
+			return err;
+	}
 
 	if (!quic_get_var(&p, &len, &largest) ||
 	    !quic_get_var(&p, &len, &delay) ||
@@ -1261,7 +1279,7 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 		return -EBADMSG;
 
 	space = quic_pnspace(sk, level);
-	if ((s64)largest >= space->next_pn) {
+	if (space && (s64)largest >= space->next_pn) {
 		/* rfc9000#section-13.1:
 		 *
 		 * An endpoint SHOULD treat receipt of an acknowledgment for a
@@ -1314,12 +1332,15 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 		}
 	}
 
-	if (type == QUIC_FRAME_ACK_ECN &&
+	if (quic_frame_ack_ecn(type) &&
 	    (!quic_get_var(&p, &len, &ecn_count[QUIC_ECN_ECT0]) ||
 	     !quic_get_var(&p, &len, &ecn_count[QUIC_ECN_ECT1]) ||
 	     !quic_get_var(&p, &len, &ecn_count[QUIC_ECN_CE])))
 		return -EBADMSG;
+	if (!space)
+		return (int)(frame->len - len);
 
+	quic_packet(sk)->has_sack |= BIT(path_id);
 	max_pn_acked = space->max_pn_acked_seen;
 	quic_pnspace_reset_ecn_acked(space);
 
@@ -1353,7 +1374,7 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 	if (!time) /* No RTT/ECN processing if nothing was acked. */
 		goto out;
 
-	if (type != QUIC_FRAME_ACK_ECN) {
+	if (!quic_frame_ack_ecn(type)) {
 		/* ECN-marked packets acknowledged without ECN counts; skip
 		 * reordered ACKs as below.
 		 */
@@ -2895,8 +2916,6 @@ int quic_frame_process(struct sock *sk, struct quic_frame *frame, gfp_t gfp)
 		}
 		if (quic_frame_non_probe(type))
 			packet->non_probing = 1;
-		if (quic_frame_sack(type))
-			packet->has_sack = 1;
 
 		frame->data += ret;
 		frame->len -= ret;

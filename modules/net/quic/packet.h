@@ -30,12 +30,12 @@ struct quic_packet {
 	u8 ack_eliciting:1;   /* Packet contains ack-eliciting frames */
 	u8 ack_immediate:1;   /* Send ACK immediately (skip ack_delay timer) */
 	u8 non_probing:1;     /* Packet contains non-probing frames */
-	u8 has_sack:1;        /* Packet contains ACK frames */
 	u8 ipfragok:1;        /* Allow IP fragmentation */
 	u8 last:1;            /* No more frame can be appended */
 	u8 taglen;            /* Tag length for short header packets */
 	u8 level;             /* Encryption level used */
 	u8 path;              /* Path slot used to send this packet */
+	u8 has_sack;          /* Bitmap of acknowledged paths */
 };
 
 struct quic_packet_sent {

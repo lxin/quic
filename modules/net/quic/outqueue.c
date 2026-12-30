@@ -74,7 +74,6 @@ static int quic_outq_transmit_flush(struct sock *sk, gfp_t gfp)
  */
 static void quic_outq_transmit_ctrl(struct sock *sk, u8 level, gfp_t gfp)
 {
-	struct quic_pnspace *space = quic_pnspace(sk, level);
 	struct quic_packet *packet = quic_packet(sk);
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_frame *frame, *next;
@@ -83,12 +82,7 @@ static void quic_outq_transmit_ctrl(struct sock *sk, u8 level, gfp_t gfp)
 	if (!quic_crypto(sk, level)->send_ready)
 		return;
 
-	if (space->need_sack) {
-		/* Transmit SACK (ACK for crypto space) first if needed. */
-		if (!quic_outq_transmit_frame(sk, QUIC_FRAME_ACK, &level,
-					      space->sack_path, true, gfp))
-			space->need_sack = 0;
-	}
+	quic_outq_send_acks(sk, level, gfp);
 
 	head = &outq->control_list;
 	list_for_each_entry_safe(frame, next, head, list) {
@@ -1748,4 +1742,20 @@ void quic_outq_free(struct sock *sk)
 	quic_outq_list_purge(sk, &outq->stream_list, NULL);
 	kfree(outq->close_phrase);
 	outq->close_phrase = NULL;
+}
+
+void quic_outq_send_acks(struct sock *sk, u8 level, gfp_t gfp)
+{
+	struct quic_pathinfo info = { .value = level };
+	struct quic_pnspace *space;
+	u16 type = QUIC_FRAME_ACK;
+	u8 slot;
+
+	space = quic_pnspace(sk, level);
+	if (!space->need_sack)
+		return;
+
+	slot = space->sack_path;
+	if (!quic_outq_transmit_frame(sk, type, &info, slot, true, gfp))
+		space->need_sack = 0;
 }
