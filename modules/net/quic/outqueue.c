@@ -1443,6 +1443,12 @@ void quic_outq_transmit_pto(struct sock *sk)
 	if (quic_outq_transmit_single(sk, level, gfp))
 		goto out;
 
+	/* Blocked by the anti-amplification limit only now: a PING would stay
+	 * in the queue, and be sent later instead of the lost data.
+	 */
+	if (quic_paths(sk)->blocked)
+		return quic_timer_stop(sk, QUIC_TIMER_LOSS);
+
 	/* If still no packet can be sent, send a PING frame to elicit ACK. */
 	if (level) {
 		info.level = level;
