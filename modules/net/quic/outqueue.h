@@ -113,7 +113,7 @@ void quic_outq_packet_sent_tail(struct sock *sk, struct quic_packet_sent *info);
 void quic_outq_transmitted_tail(struct sock *sk, struct quic_frame *frame);
 
 void quic_outq_retransmit_list(struct sock *sk, struct list_head *head);
-void quic_outq_retransmit_mark(struct sock *sk, u8 level);
+bool quic_outq_retransmit_mark(struct sock *sk, u8 level);
 void quic_outq_retransmit_all(struct sock *sk, u8 level);
 void quic_outq_update_loss_timer(struct sock *sk);
 
