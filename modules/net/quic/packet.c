@@ -2114,7 +2114,13 @@ static int quic_packet_app_process_done(struct sock *sk, struct sk_buff *skb,
 	if (packet->ack_immediate || cb->number < space->max_pn_seen ||
 	    cb->number > prev_max_pn + 1 || cb->path) {
 		space->need_sack = 1; /* ACK needed for this packet space. */
-		space->sack_path = cb->path; /* ACK on same path as packet. */
+		/* ACK on same path as packet, but not on the old path after a
+		 * migration: the peer would take it as a migration back
+		 * (rfc9000#section-9.3).
+		 */
+		space->sack_path = cb->path;
+		if (quic_path_alt_state(quic_paths(sk), QUIC_PATH_ALT_SWAPPED))
+			space->sack_path = 0;
 		space->sack_pending = 0;
 		goto out;
 	}
