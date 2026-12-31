@@ -2650,6 +2650,7 @@ static int quic_sock_set_crypto_secret(struct sock *sk, void *kopt, u32 len)
 			 */
 			if (s.level == QUIC_CRYPTO_EARLY) {
 				outq->data_level = QUIC_CRYPTO_EARLY;
+				outq->early_data = QUIC_EARLY_DATA_PENDING;
 				crypto = quic_crypto(sk, QUIC_CRYPTO_INITIAL);
 				if (crypto->send_offset)
 					quic_outq_transmit(sk, gfp);
@@ -2780,6 +2781,31 @@ err:
 	return err;
 }
 
+static int quic_sock_set_early_data(struct sock *sk, u32 *status, u32 len)
+{
+	struct quic_outqueue *outq = quic_outq(sk);
+
+	if (len < sizeof(*status) || (*status != QUIC_EARLY_DATA_ACCEPTED &&
+				      *status != QUIC_EARLY_DATA_REJECTED))
+		return -EINVAL;
+	if (!quic_is_establishing(sk) ||
+	    outq->early_data != QUIC_EARLY_DATA_PENDING)
+		return -EINVAL;
+
+	outq->early_data = *status;
+	if (*status == QUIC_EARLY_DATA_ACCEPTED)
+		return 0;
+
+	/* rfc9001#section-4.6.2: the server did not process the 0-RTT packets.
+	 * Send their data again once the 1-RTT keys are ready, instead of
+	 * waiting for it to be declared lost.
+	 */
+	quic_crypto_discard(quic_crypto(sk, QUIC_CRYPTO_EARLY));
+	quic_outq_retransmit_all(sk, QUIC_CRYPTO_APP);
+	quic_outq_update_loss_timer(sk);
+	return 0;
+}
+
 /**
  * quic_do_setsockopt - set a QUIC socket option
  * @sk: socket to configure
@@ -2854,6 +2880,9 @@ int quic_do_setsockopt(struct sock *sk, int optname, sockptr_t optval,
 		retval = quic_sock_set_crypto_secret(sk, kopt, optlen);
 		if (kopt)
 			memzero_explicit(kopt, optlen);
+		break;
+	case QUIC_SOCKOPT_EARLY_DATA:
+		retval = quic_sock_set_early_data(sk, kopt, optlen);
 		break;
 	default:
 		retval = -ENOPROTOOPT;
@@ -3016,6 +3045,21 @@ static int quic_sock_get_config(struct sock *sk, u32 len, sockptr_t optval,
 	quic_sock_fetch_config(sk, &config);
 	if (copy_to_sockptr(optlen, &len, sizeof(len)) ||
 	    copy_to_sockptr(optval, &config, len))
+		return -EFAULT;
+	return 0;
+}
+
+static int quic_sock_get_early_data(struct sock *sk, u32 len, sockptr_t optval,
+				    sockptr_t optlen)
+{
+	u32 status = quic_outq(sk)->early_data;
+
+	if (len < sizeof(status))
+		return -EINVAL;
+	len = sizeof(status);
+
+	if (copy_to_sockptr(optlen, &len, sizeof(len)) ||
+	    copy_to_sockptr(optval, &status, len))
 		return -EFAULT;
 	return 0;
 }
@@ -3206,6 +3250,9 @@ int quic_do_getsockopt(struct sock *sk, int optname, sockptr_t optval,
 	case QUIC_SOCKOPT_TRANSPORT_PARAM_EXT:
 		retval = quic_sock_get_transport_params_ext(sk, len, optval,
 							    optlen);
+		break;
+	case QUIC_SOCKOPT_EARLY_DATA:
+		retval = quic_sock_get_early_data(sk, len, optval, optlen);
 		break;
 	default:
 		retval = -ENOPROTOOPT;

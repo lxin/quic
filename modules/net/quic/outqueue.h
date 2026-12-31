@@ -37,6 +37,7 @@ struct quic_outqueue {
 	 */
 	u8 data_level;
 	u8 pto_count; /* PTO (Probe Timeout) count since the last new ACK */
+	u8 early_data; /* 0-RTT status on the client (QUIC_EARLY_DATA_*) */
 
 	u8 token_pending:1; /* NEW_TOKEN sent, awaiting ACK */
 	u8 data_blocked:1;  /* Blocked by flow control (needs MAX_DATA) */
