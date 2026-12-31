@@ -1200,6 +1200,9 @@ static int quic_wait_for_stream_send(struct sock *sk,
 		if (sk->sk_socket)
 			set_bit(SOCK_NOSPACE, &sk->sk_socket->flags);
 		if (!*timeo) {
+			/* Wake nonblocking senders when space returns. */
+			if (sk->sk_socket)
+				set_bit(SOCK_NOSPACE, &sk->sk_socket->flags);
 			err = -EAGAIN;
 			/* Return ENOSPC when the stream's own flow-control
 			 * quota is exhausted, so apps know switching streams
