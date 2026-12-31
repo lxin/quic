@@ -1432,9 +1432,11 @@ struct quic_errinfo {
 
 .RS 4
 .PP
-Initiates a connection migration, allowing the QUIC connection to switch to a
-new address. Can also be used on the server side to set the preferred address
-transport parameter before the handshake.
+On a client socket, initiates a connection migration after handshake
+confirmation. On a server socket, configures the preferred address transport
+parameter before the handshake completes. A server migration request after
+the handshake fails with
+.BR EOPNOTSUPP .
 .PP
 The `optval` type is:
 
