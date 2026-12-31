@@ -1611,7 +1611,8 @@ int quic_outq_transmit_new_conn_id(struct sock *sk, u64 prior, u8 path,
 	u64 max, seqno;
 	int err;
 
-	max = id_set->max_count + prior + id_set->count - id_set->use_count;
+	max = id_set->max_count + prior +
+	      quic_conn_id_dead_count(id_set, prior);
 	for (seqno = quic_conn_id_last_number(id_set) + 1; seqno < max;
 	     seqno++) {
 		err = quic_outq_transmit_frame(sk, QUIC_FRAME_NEW_CONNECTION_ID,

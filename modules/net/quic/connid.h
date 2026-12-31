@@ -182,6 +182,7 @@ struct quic_conn_id *quic_conn_id_find(struct quic_conn_id_set *id_set,
 				       u32 number);
 struct quic_conn_id *quic_conn_id_lookup(struct net *net, u8 *scid, u32 len);
 void quic_conn_id_update_active(struct quic_conn_id_set *id_set, u32 number);
+u8 quic_conn_id_dead_count(struct quic_conn_id_set *id_set, u32 prior);
 
 void quic_conn_id_get_param(struct quic_conn_id_set *id_set,
 			    struct quic_transport_param *p);
