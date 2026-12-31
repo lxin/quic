@@ -2098,6 +2098,7 @@ static int quic_packet_app_process_done(struct sock *sk, struct sk_buff *skb,
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
 	struct quic_inqueue *inq = quic_inq(sk);
 	s64 max_bidi, max_uni;
+	bool sack_due;
 	u16 type;
 
 	/* Only process migration on the latest PN seen. */
@@ -2135,11 +2136,18 @@ static int quic_packet_app_process_done(struct sock *sk, struct sk_buff *skb,
 	if (!packet->ack_eliciting)
 		goto out; /* No ACK-eliciting frame: skip ACK. */
 
-	/* rfc9000#section-13.2.1: ACK at once if out of order - below the
-	 * highest PN, or above it past next expected one (a gap).
+	/* Count every ack-eliciting packet, also those ACKed immediately.
+	 *
+	 * rfc9000#section-13.2.1: ACK at once if out of order - below the
+	 * highest PN, or above it past next expected one (a gap).  Packets
+	 * marked with the ECN Congestion Experienced (CE) codepoint in the IP
+	 * header SHOULD be acknowledged immediately, to reduce the peer's
+	 * response time to congestion events.
 	 */
+	sack_due = quic_pnspace_sack_due(space);
 	if (packet->ack_immediate || cb->number < space->max_pn_seen ||
-	    cb->number > prev_max_pn + 1 || cb->path) {
+	    cb->number > prev_max_pn + 1 || cb->path || sack_due ||
+	    quic_get_msg_ecn(skb) == INET_ECN_CE) {
 		space->need_sack = 1; /* ACK needed for this packet space. */
 		/* ACK on same path as packet, but not on the old path after a
 		 * migration: the peer would take it as a migration back
@@ -2155,8 +2163,18 @@ static int quic_packet_app_process_done(struct sock *sk, struct sk_buff *skb,
 	/* Start ack delay timer to generate ACK frames on 1-RTT level then
 	 * transmit all pending ACKs.
 	 */
-	if (inq->sack_flag == QUIC_SACK_FLAG_NONE)
-		quic_timer_reset(sk, QUIC_TIMER_SACK, inq->max_ack_delay);
+	if (inq->sack_flag == QUIC_SACK_FLAG_NONE) {
+		u32 delay = inq->max_ack_delay;
+
+		/* While ACKs are decimated, do not hold them past a quarter of
+		 * the RTT, so a slow sender still gets them in time.
+		 */
+		if (space->sack_rcvd >= QUIC_SACK_WARMUP)
+			delay = min_t(u32, delay,
+				      max_t(u32, quic_cong(sk)->smoothed_rtt / 4,
+					    QUIC_KGRANULARITY));
+		quic_timer_reset(sk, QUIC_TIMER_SACK, delay);
+	}
 	inq->sack_flag = QUIC_SACK_FLAG_APP;
 	space->sack_pending = 1;
 

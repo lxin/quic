@@ -86,8 +86,10 @@ static void quic_outq_transmit_ctrl(struct sock *sk, u8 level, gfp_t gfp)
 	if (space->need_sack) {
 		/* Transmit SACK (ACK for crypto space) first if needed. */
 		if (!quic_outq_transmit_frame(sk, QUIC_FRAME_ACK, &level,
-					      space->sack_path, true, gfp))
+					      space->sack_path, true, gfp)) {
 			space->need_sack = 0;
+			space->sack_eliciting = 0;
+		}
 	}
 
 	head = &outq->control_list;
