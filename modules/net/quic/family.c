@@ -162,7 +162,7 @@ static int quic_v6_flow_route(struct sock *sk, union quic_addr *da,
 }
 
 static void quic_v4_lower_xmit(struct sock *sk, struct sk_buff *skb,
-			       struct flowi *fl)
+			       union quic_addr *da, struct flowi *fl)
 {
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
 	struct flowi4 *fl4 = &fl->u.ip4;
@@ -180,7 +180,11 @@ static void quic_v4_lower_xmit(struct sock *sk, struct sk_buff *skb,
 		kfree_skb(skb);
 		return;
 	}
-	if (ip_dont_fragment(sk, dst) && !skb->ignore_df)
+	/* The route MTU can be too low for QUIC, e.g. after a forged ICMP
+	 * message.  IP must fragment then, or it drops all packets.
+	 */
+	if (ip_dont_fragment(sk, dst) && !skb->ignore_df &&
+	    dst_mtu(dst) >= quic_encap_len(da) + QUIC_MIN_UDP_PAYLOAD)
 		df = htons(IP_DF);
 
 	if (cb->ecn)
@@ -200,7 +204,7 @@ static void quic_v4_lower_xmit(struct sock *sk, struct sk_buff *skb,
 }
 
 static void quic_v6_lower_xmit(struct sock *sk, struct sk_buff *skb,
-			       struct flowi *fl)
+			       union quic_addr *da, struct flowi *fl)
 {
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
 	struct flowi6 *fl6 = &fl->u.ip6;
@@ -688,8 +692,8 @@ void quic_lower_xmit(struct sock *sk, struct sk_buff *skb, union quic_addr *da,
 		     struct flowi *fl)
 {
 	local_bh_disable();
-	quic_af_ipv4(da) ? quic_v4_lower_xmit(sk, skb, fl) :
-			   quic_v6_lower_xmit(sk, skb, fl);
+	quic_af_ipv4(da) ? quic_v4_lower_xmit(sk, skb, da, fl) :
+			   quic_v6_lower_xmit(sk, skb, da, fl);
 	local_bh_enable();
 }
 
