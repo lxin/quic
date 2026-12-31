@@ -2190,6 +2190,10 @@ static int quic_sock_connection_migrate(struct sock *sk, struct sockaddr *addr,
 		return 0;
 	}
 
+	/* Only clients can initiate migration after the handshake. */
+	if (quic_is_serv(sk))
+		return -EOPNOTSUPP;
+
 	/* rfc9000#section-9:
 	 *
 	 * An endpoint MUST NOT initiate connection migration before the
