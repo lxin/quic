@@ -177,6 +177,7 @@ int quic_conn_id_add(struct quic_conn_id_set *id_set,
 		     gfp_t gfp);
 bool quic_conn_id_token_exists(struct quic_conn_id_set *id_set, u8 *token);
 void quic_conn_id_retire(struct quic_conn_id_set *id_set, u32 number);
+u32 quic_conn_id_dead_count(struct quic_conn_id_set *id_set, u64 prior);
 
 struct quic_conn_id *quic_conn_id_find(struct quic_conn_id_set *id_set,
 				       u32 number);

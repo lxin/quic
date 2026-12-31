@@ -256,6 +256,20 @@ void quic_conn_id_retire(struct quic_conn_id_set *id_set, u32 number)
 		id_set->alt = common;
 }
 
+/* Count the connection IDs that were retired out of order and are not covered
+ * by prior.
+ */
+u32 quic_conn_id_dead_count(struct quic_conn_id_set *id_set, u64 prior)
+{
+	struct quic_common_conn_id *common;
+	u32 count = 0;
+
+	list_for_each_entry(common, &id_set->head, list)
+		if (common->dead && common->number >= prior)
+			count++;
+	return count;
+}
+
 struct quic_conn_id *quic_conn_id_find(struct quic_conn_id_set *id_set,
 				       u32 number)
 {
