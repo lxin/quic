@@ -1240,8 +1240,8 @@ static int quic_frame_ack_process(struct sock *sk, struct quic_frame *frame,
 {
 	u64 largest, smallest, first_range, range, delay, count, gap, i;
 	struct quic_ack_range ranges[QUIC_PN_MAP_MAX_GABS + 1];
-	u8 *p = frame->data, level = frame->level;
 	struct quic_outqueue *outq = quic_outq(sk);
+	u8 *p = frame->data, level = frame->level;
 	struct quic_cong *cong = quic_cong(sk);
 	u64 ecn_count[QUIC_ECN_MAX], time = 0;
 	struct quic_pnspace *space;
