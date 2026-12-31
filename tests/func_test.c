@@ -417,7 +417,7 @@ static int do_client_notification_test(int sockfd)
 	sleep(1);
 	flags = MSG_QUIC_STREAM_NEW | MSG_QUIC_STREAM_FIN;
 	sid  = 110;
-	strcpy(msg, "client migration");
+	strcpy(msg, "server migration");
 	ret = quic_sendmsg(sockfd, msg, strlen(msg), sid, flags); /* stream_id: 110 */
 	if (ret == -1) {
 		printf("send error %d\n", errno);
@@ -429,26 +429,13 @@ static int do_client_notification_test(int sockfd)
 		printf("recv error %d\n", errno);
 		return -1;
 	}
-	if (!(flags & MSG_QUIC_NOTIFICATION) || msg[0] != QUIC_EVENT_CONNECTION_MIGRATION) {
-		printf("test18: FAIL flags %u, event %d\n", flags, msg[0]);
+	/* The server echoes client unidirectional stream 110 on stream 111. */
+	if ((flags & MSG_QUIC_NOTIFICATION) || strcmp(msg, "server migration") ||
+	    sid != (110 | QUIC_STREAM_TYPE_SERVER_MASK)) {
+		printf("test18: FAIL flags %u, msg %s, sid %d\n", flags, msg, (int)sid);
 		return -1;
 	}
-	ev = (union quic_event *)&msg[1];
-	if (ev->local_migration != 0) {
-		printf("test18: FAIL local_migration %d\n", ev->local_migration);
-		return -1;
-	}
-	memset(msg, 0, sizeof(msg));
-	ret = quic_recvmsg(sockfd, msg, sizeof(msg), &sid, &flags);
-	if (ret == -1) {
-		printf("recv error %d\n", errno);
-		return -1;
-	}
-	if (strcmp(msg, "client migration")) {
-		printf("test18: FAIL msg %s\n", msg);
-		return -1;
-	}
-	printf("test18: PASS (QUIC_EVENT_CONNECTION_MIGRATION event for peer migration)\n");
+	printf("test18: PASS (server migration rejected without a migration event)\n");
 
 	event.type = QUIC_EVENT_CONNECTION_MIGRATION;
 	event.on = 0;
@@ -1076,7 +1063,7 @@ static int do_client_connection_test(int sockfd)
 	}
 	port = get_port(&addr);
 	sleep(1);
-	strcpy(msg, "client migration");
+	strcpy(msg, "server migration");
 	ret = send(sockfd, msg, strlen(msg), MSG_SYN | MSG_FIN); /* 13-19 */
 	if (ret == -1) {
 		printf("send error %d\n", errno);
@@ -1087,30 +1074,29 @@ static int do_client_connection_test(int sockfd)
 		printf("recv error %d\n", errno);
 		return 1;
 	}
-	if (strcmp(msg, "client migration")) {
+	if (strcmp(msg, "server migration")) {
 		printf("test17: FAIL msg %s\n", msg);
 		return -1;
 	}
-	printf("test17: PASS (peer connection migration is set)\n");
+	printf("test17: PASS (connection usable after rejecting server migration)\n");
 
 	sleep(2);
 	optlen = sizeof(addr);
 	ret = getpeername(sockfd, (struct sockaddr *)&addr, &optlen);
-	if (ret == -1 || get_port(&addr) != port + 1) {
-		printf("test18: FAIL new port %d, expected port %d\n", get_port(&addr),
-		       port + 1);
+	if (ret == -1 || get_port(&addr) != port) {
+		printf("test18: FAIL new port %d, expected port %d\n", get_port(&addr), port);
 		return -1;
 	}
-	printf("test18: PASS (connection migration is done)\n");
+	printf("test18: PASS (server port unchanged)\n");
 
 	optlen = sizeof(info);
 	info.dest = 1;
 	ret = getsockopt(sockfd, SOL_QUIC, QUIC_SOCKOPT_CONNECTION_ID, &info, &optlen);
-	if (ret == -1 || info.active != 13) {
-		printf("teset20: FAIL ret %d, dest %u, source %u\n", ret, info.dest, info.prior_to);
+	if (ret == -1 || info.active != 12) {
+		printf("test19: FAIL ret %d, active %u\n", ret, info.active);
 		return -1;
 	}
-	printf("test19: PASS (retire source & dest connection id when doing migration)\n");
+	printf("test19: PASS (active destination connection ID unchanged)\n");
 
 	ret = setsockopt(sockfd, SOL_QUIC, QUIC_SOCKOPT_KEY_UPDATE, NULL, 0);
 	if (ret == -1) {
@@ -2093,7 +2079,7 @@ static int do_server_test(int sockfd)
 		if (!(flags & MSG_QUIC_STREAM_FIN) && !(flags & MSG_QUIC_DATAGRAM))
 			continue;
 
-		if (!strcmp(msg, "client migration")) {
+		if (!strcmp(msg, "server migration")) {
 			optlen = sizeof(addr);
 			ret = getsockname(sockfd, (struct sockaddr *)&addr, &optlen);
 			if (ret == -1) {
@@ -2103,11 +2089,11 @@ static int do_server_test(int sockfd)
 			set_port(&addr, get_port(&addr) + 1);
 			ret = setsockopt(sockfd, SOL_QUIC, QUIC_SOCKOPT_CONNECTION_MIGRATION,
 					 &addr, optlen);
-			if (ret == -1) {
-				printf("socket setsockopt migration failed %d\n", errno);
+			if (ret != -1 || errno != EOPNOTSUPP) {
+				printf("server migration: expected EOPNOTSUPP, ret %d errno %d\n",
+				       ret, errno);
 				return -1;
 			}
-			sleep(2);
 		}
 
 		if (!strcmp(msg, "client key_update")) {
