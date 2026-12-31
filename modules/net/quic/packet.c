@@ -1622,9 +1622,17 @@ static int quic_packet_handshake_header_process(struct sock *sk,
 		 * with no restore when its payload fails to decrypt.
 		 */
 		crypto = quic_crypto(sk, QUIC_CRYPTO_HANDSHAKE);
-		if (type != QUIC_PACKET_INITIAL ||
-		    !quic_packet_compatible_versions(version) ||
+		if (!quic_packet_compatible_versions(version) ||
 		    crypto->recv_ready || crypto->discarded)
+			return -EINVAL;
+		if (type == QUIC_PACKET_HANDSHAKE && !is_serv) {
+			/* The Initial that changes the version was deferred, or
+			 * is late: queue until Handshake keys are ready.
+			 */
+			quic_packet_backlog_tail(sk, skb);
+			return -EINPROGRESS;
+		}
+		if (type != QUIC_PACKET_INITIAL)
 			return -EINVAL;
 		if (quic_packet_deferred_schedule(skb))
 			return -EINPROGRESS;
