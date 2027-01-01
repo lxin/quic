@@ -61,7 +61,7 @@ void quic_inq_flow_control(struct sock *sk, struct quic_stream *stream,
 	u32 window;
 	u16 type;
 
-	if (!bytes)
+	if (!bytes || quic_is_closed(sk))
 		return;
 
 	inq->bytes += bytes; /* Account for bytes read at connection. */
