@@ -2095,6 +2095,7 @@ static int quic_packet_app_process_done(struct sock *sk, struct sk_buff *skb,
 {
 	struct quic_pnspace *space = quic_pnspace(sk, QUIC_CRYPTO_APP);
 	struct quic_stream_table *streams = quic_streams(sk);
+	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_packet *packet = quic_packet(sk);
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
 	struct quic_inqueue *inq = quic_inq(sk);
@@ -2144,10 +2145,15 @@ static int quic_packet_app_process_done(struct sock *sk, struct sk_buff *skb,
 		space->need_sack = 1; /* ACK needed for this packet space. */
 		/* ACK on same path as packet, but not on the old path after a
 		 * migration: the peer would take it as a migration back
-		 * (rfc9000#section-9.3).
+		 * (rfc9000#section-9.3).  Also, a client MUST NOT send it to a
+		 * preferred address before it is validated
+		 * (rfc9000#section-21.5.3).
 		 */
 		space->sack_path = cb->path;
-		if (quic_path_alt_state(quic_paths(sk), QUIC_PATH_ALT_SWAPPED))
+		if (quic_path_alt_state(paths, QUIC_PATH_ALT_SWAPPED) ||
+		    (!quic_is_serv(sk) &&
+		     !quic_cmp_sk_addr(sk, quic_path_daddr(paths, 0),
+				       quic_path_daddr(paths, 1))))
 			space->sack_path = 0;
 		space->sack_pending = 0;
 		goto out;
