@@ -2739,7 +2739,6 @@ done:
 			if (quic_path_bind(sk, paths, 1)) {
 				/* Ignore preferred address. */
 				paths->pref_addr = 0;
-				goto out;
 			}
 		}
 		goto out;
