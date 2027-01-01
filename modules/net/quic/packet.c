@@ -2221,6 +2221,13 @@ static int quic_packet_app_process(struct sock *sk, struct sk_buff *skb,
 		return 0;
 	}
 
+	/* rfc9000#section-8.1: count it as in quic_packet_handshake_process().
+	 */
+	if (!quic_paths(sk)->validated && !cb->counted) {
+		quic_paths(sk)->ampl_rcvlen += skb->len;
+		cb->counted = 1;
+	}
+
 	if (!crypto->recv_ready) {
 		/* Queue to backlog until 1-RTT keys are ready. */
 		quic_packet_backlog_tail(sk, skb);
