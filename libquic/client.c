@@ -137,61 +137,69 @@ err:
 	return ret;
 }
 
-static int quic_file_read_psk(const char *file, char *identity[], gnutls_datum_t *pkey)
+/* A PSK file holds "identity:hexkey" lines; only the first one is used,
+ * and it must be at most QUIC_PSK_FILE_MAX bytes long.
+ */
+#define QUIC_PSK_FILE_MAX	4096
+/* The first line and its newline. */
+#define QUIC_PSK_READ_MAX	(QUIC_PSK_FILE_MAX + 1)
+
+static int quic_file_read_psk(const char *file, char **identity,
+			      gnutls_datum_t *pkey)
 {
-	unsigned char *end, *head, *key, *buf;
-	int fd, err = -1, i = 0;
-	struct stat statbuf;
+	char *buf, *key, *nl = NULL;
 	gnutls_datum_t gkey;
-	unsigned int size;
+	size_t len = 0;
+	int fd, err = -1;
+	ssize_t n;
 
 	fd = open(file, O_RDONLY);
 	if (fd == -1)
 		return -1;
-	if (fstat(fd, &statbuf))
+	buf = malloc(QUIC_PSK_READ_MAX + 1);
+	if (!buf)
 		goto out;
 
-	size = (unsigned int)statbuf.st_size;
-	head = malloc(size);
-	if (!head)
-		goto out;
-	if (read(fd, head, size) == -1) {
-		free(head);
-		goto out;
+	/* Read up to the end of the first line. */
+	while (len < QUIC_PSK_READ_MAX) {
+		n = read(fd, buf + len, QUIC_PSK_READ_MAX - len);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n < 0)
+			goto free;
+		if (!n)
+			break;
+		buf[len + n] = '\0'; /* strpbrk() must not run past the data. */
+		nl = strpbrk(buf + len, "\r\n");
+		len += n;
+		if (nl)
+			break;
 	}
+	if (!len || (!nl && len > QUIC_PSK_FILE_MAX))
+		goto free;
+	buf[len] = '\0';
+	if (nl)
+		*nl = '\0';
 
-	buf = head;
-	end = buf + size - 1;
-	do {
-		key = (unsigned char *)strchr((char *)buf, ':');
-		if (!key) {
-			free(head);
-			goto out;
-		}
-		*key = '\0';
-		identity[i] = (char *)buf;
+	key = strchr(buf, ':');
+	if (!key)
+		goto free;
+	*key++ = '\0';
+	gkey.data = (unsigned char *)key;
+	gkey.size = strlen(key);
+	if (!gkey.size || gnutls_hex_decode2(&gkey, pkey))
+		goto free;
 
-		key++;
-		gkey.data = key;
-
-		buf = (unsigned char *)strchr((char *)key, '\n');
-		if (!buf) {
-			gkey.size = end - gkey.data;
-			buf = end;
-			goto decode;
-		}
-		*buf = '\0';
-		buf++;
-		gkey.size = strlen((char *)gkey.data);
-decode:
-		if (gnutls_hex_decode2(&gkey, &pkey[i])) {
-			free(head);
-			goto out;
-		}
-		i++;
-	} while (buf < end && i < 5);
-
-	err = i;
+	*identity = strdup(buf);
+	if (!*identity) {
+		gnutls_memset(pkey->data, 0, pkey->size);
+		gnutls_free(pkey->data);
+		goto free;
+	}
+	err = 0;
+free:
+	gnutls_memset(buf, 0, QUIC_PSK_READ_MAX + 1); /* The hex key too. */
+	free(buf);
 out:
 	close(fd);
 	return err;
@@ -211,19 +219,20 @@ out:
 int quic_client_handshake(int sockfd, const char *pkey_file,
 			  const char *hostname, const char *alpns)
 {
-	gnutls_datum_t keys[5];
-	char *identities[5];
+	gnutls_datum_t key;
+	char *identity;
 	int ret;
 
 	if (!pkey_file)
 		return quic_client_x509_handshake(sockfd, alpns, hostname);
 
-	ret = quic_file_read_psk(pkey_file, identities, keys);
-	if (ret <= 0)
+	if (quic_file_read_psk(pkey_file, &identity, &key))
 		return -EINVAL;
 
-	ret = quic_client_psk_handshake(sockfd, identities[0], &keys[0], alpns);
+	ret = quic_client_psk_handshake(sockfd, identity, &key, alpns);
 
-	free(identities[0]);
+	gnutls_memset(key.data, 0, key.size);
+	gnutls_free(key.data);
+	free(identity);
 	return ret;
 }
