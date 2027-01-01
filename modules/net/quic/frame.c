@@ -1404,8 +1404,6 @@ static int quic_frame_new_conn_id_process(struct sock *sk,
 	    !quic_get_var(&p, &len, &prior) ||
 	    !quic_get_int(&p, &len, &length, 1))
 		return -EBADMSG;
-	if (seqno > U32_MAX)
-		return -EINVAL;
 	/* rfc9000#section-19.15: a Length outside 1..20 or a Retire Prior To
 	 * greater than the Sequence Number is a FRAME_ENCODING_ERROR.
 	 */
@@ -1415,6 +1413,8 @@ static int quic_frame_new_conn_id_process(struct sock *sk,
 	}
 	if (length + QUIC_CONN_ID_TOKEN_LEN > len)
 		return -EBADMSG;
+	if (seqno > U32_MAX) /* Valid, but not supported. */
+		return -EINVAL;
 
 	memcpy(dcid.data, p, length);
 	dcid.len = (u8)length;
