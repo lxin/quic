@@ -1740,6 +1740,7 @@ static void quic_packet_process_done(struct sock *sk, bool ack_immediate,
 	}
 out:
 	/* rfc9000#section-10.1: restart idle timer for a processed packet. */
+	inq->idle_sent = 0;
 	if (inq->sack_flag == QUIC_SACK_FLAG_NONE)
 		quic_timer_reset(sk, QUIC_TIMER_IDLE, inq->timeout);
 	/* Shared path timer: keepalive when not ALT probing. */
@@ -2451,6 +2452,7 @@ static void quic_packet_pack_frames(struct sock *sk, struct sk_buff *skb,
 	struct quic_packet *packet = quic_packet(sk);
 	struct quic_outqueue *outq = quic_outq(sk);
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
+	struct quic_inqueue *inq = quic_inq(sk);
 	struct quic_frame *frame, *next;
 	u64 now = quic_ktime_get_us();
 	struct quic_pnspace *space;
@@ -2515,6 +2517,15 @@ static void quic_packet_pack_frames(struct sock *sk, struct sk_buff *skb,
 	 * This is important for loss detection and PTO (Probe Timeout) logic.
 	 */
 	space->last_sent_time = now;
+
+	/* rfc9000#section-10.1: also restart the idle timer for the first
+	 * ack-eliciting packet sent since a packet was last received.
+	 */
+	if (!inq->idle_sent) {
+		inq->idle_sent = 1;
+		if (inq->sack_flag == QUIC_SACK_FLAG_NONE)
+			quic_timer_reset(sk, QUIC_TIMER_IDLE, inq->timeout);
+	}
 
 	/* rfc9000#section-13.4.2:
 	 *
