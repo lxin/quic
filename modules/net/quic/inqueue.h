@@ -25,6 +25,7 @@ struct quic_inqueue {
 	u64 bytes;      /* Data already read by the application */
 
 	u8 sack_flag:2; /* SACK timer handling flag; See QUIC_SACK_FLAG_* */
+	u8 idle_sent:1; /* Idle timer restarted on send since last receive */
 
 	/* Transport Parameters (local) */
 	u8 disable_compatible_version:1; /* rfc9368#section-3 */
@@ -41,7 +42,8 @@ struct quic_inqueue {
 	u64 highest; /* Highest received offset across all streams */
 
 	u32 unread_bytes; /* Payload bytes ready for reading */
-	u32 timeout;      /* Idle timeout duration */
+	u32 idle_timeout; /* Negotiated idle timeout */
+	u32 timeout;      /* Idle timeout duration, at least 3 * PTO */
 	u32 version;      /* Original used QUIC version */
 	u32 events;       /* Event bitmask for notifications */
 };
@@ -63,5 +65,6 @@ void quic_inq_flow_control(struct sock *sk, struct quic_stream *stream,
 			   u32 bytes, gfp_t gfp);
 void quic_inq_get_param(struct sock *sk, struct quic_transport_param *p);
 void quic_inq_set_param(struct sock *sk, struct quic_transport_param *p);
+void quic_inq_update_timeout(struct sock *sk, u32 pto);
 void quic_inq_init(struct sock *sk);
 void quic_inq_free(struct sock *sk);
