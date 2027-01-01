@@ -10,6 +10,7 @@
 
 #include <net/udp_tunnel.h>
 #include <linux/quic.h>
+#include <linux/kcov.h>
 
 #include "common.h"
 #include "pnspace.h"
@@ -106,6 +107,13 @@ struct quic_sock {
 	struct quic_inqueue		inq;
 	struct quic_packet		packet;
 	struct quic_timer		timers[QUIC_TIMER_MAX];
+
+	/* Handle of the creating task, for attributing softirq coverage. */
+#ifndef LINUX_KERNEL_NO_5a13e296a3e3
+	struct kcov_common_handle_id	kcov_handle;
+#else
+	u64				kcov_handle;
+#endif
 };
 
 struct quic6_sock {
@@ -116,6 +124,24 @@ struct quic6_sock {
 static inline struct quic_sock *quic_sk(const struct sock *sk)
 {
 	return (struct quic_sock *)sk;
+}
+
+/* The context test is required, not an optimisation: quic_packet_rcv() also
+ * runs in process context under local_bh_disable(), where opening a section in
+ * a kcov-enabled task would leave the stop releasing state it never acquired.
+ * It matches kcov_remote_start_usb_softirq(), which kcov offers for the usb
+ * handle but not for a common one.
+ */
+static inline void quic_kcov_remote_start(struct sock *sk)
+{
+	if (in_serving_softirq() && !in_hardirq())
+		kcov_remote_start_common(quic_sk(sk)->kcov_handle);
+}
+
+static inline void quic_kcov_remote_stop(void)
+{
+	if (in_serving_softirq() && !in_hardirq())
+		kcov_remote_stop();
 }
 
 static inline struct list_head *quic_reqs(const struct sock *sk)

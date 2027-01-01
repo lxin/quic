@@ -25,7 +25,9 @@ static void quic_timer_timeout(struct quic_timer *t, int type, int defer_bit,
 		goto out;
 	}
 
+	quic_kcov_remote_start(sk);
 	handler(sk);
+	quic_kcov_remote_stop();
 out:
 	bh_unlock_sock(sk);
 	sock_put(sk);

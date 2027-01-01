@@ -41,6 +41,7 @@ if test "x$with_modules" != "xno"; then
 		CHECK_KSYMS([\*addr_len], [include/net/sock.h], [8341c989ac77], [])
 		CHECK_KSYMS([karg], [include/net/sock.h], [], [e1d001fa5b47])
 		CHECK_KSYMS([rps], [include/net/rps.h], [], [490a79faf95e])
+		CHECK_KSYMS([kcov_common_handle_id], [include/linux/types.h], [], [5a13e296a3e3])
 		CHECK_KSYMS([inet_sk_get_local_port_range], [Module.symvers], [], [91d0b78c5177])
 		CHECK_KSYMS([inet6_sock_destruct], [Module.symvers], [], [1651951ebea5])
 		CHECK_KSYMS([hrtimer_setup], [Module.symvers], [], [908a1d775422])
