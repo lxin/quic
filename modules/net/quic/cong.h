@@ -141,4 +141,5 @@ void quic_cong_pace_update(struct quic_cong *cong, u64 max_rate);
 
 void quic_cong_set_srtt(struct quic_cong *cong, u32 srtt);
 void quic_cong_set_algo(struct quic_cong *cong, u8 algo);
+void quic_cong_reset(struct quic_cong *cong, u64 time);
 void quic_cong_init(struct quic_cong *cong);

@@ -45,6 +45,7 @@ struct quic_packet_sent {
 	u8  level;             /* Packet number space */
 	u8  gap:1;             /* Gap in sent list after this packet */
 	u8  ecn:2;             /* ECN bits */
+	u8  old_path:1;        /* Sent before the last migration */
 
 	u16 frames; /* Number of frames held */
 	u16 len;    /* The sent packet length including taglen */
