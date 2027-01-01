@@ -2963,6 +2963,8 @@ int quic_packet_config(struct sock *sk, u8 level, u8 path)
 	packet->ipfragok = level && !!quic_paths(sk)->plpmtud_interval;
 
 	if (packet->path != path) {
+		/* A coalesced packet belongs to the old path. */
+		quic_packet_flush(sk);
 		/* Path changed; update and reset routing cache */
 		packet->path = path;
 		__sk_dst_reset(sk);
