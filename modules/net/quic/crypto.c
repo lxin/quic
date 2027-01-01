@@ -657,7 +657,7 @@ int quic_crypto_decrypt(struct quic_crypto *crypto, struct sk_buff *skb,
 			/* Apply same key_pending cleanup as synchronous path to
 			 * avoid deadlock in key update state machine.
 			 */
-			if (crypto->key_pending &&
+			if (crypto->key_pending && crypto->key_seen &&
 			    cb->key_phase != crypto->key_phase) {
 				crypto->key_pending = 0;
 				crypto->key_update_time = 0;
@@ -712,7 +712,8 @@ int quic_crypto_decrypt(struct quic_crypto *crypto, struct sk_buff *skb,
 		 * key_pending so that next packets will trigger the new
 		 * key-update.
 		 */
-		if (crypto->key_pending && phase != crypto->key_phase) {
+		if (crypto->key_pending && crypto->key_seen &&
+		    phase != crypto->key_phase) {
 			crypto->key_pending = 0;
 			crypto->key_update_time = 0;
 			crypto->key_update_send_time = 0;
@@ -739,6 +740,7 @@ out:
 	 * the new keys.
 	 */
 	if (crypto->key_pending && cb->key_phase == crypto->key_phase) {
+		crypto->key_seen = 1;
 		time = crypto->key_update_send_time;
 		if (time &&
 		    quic_ktime_get_us() - time >= crypto->key_update_time) {
@@ -945,6 +947,7 @@ int quic_crypto_key_update(struct quic_crypto *crypto)
 		return err;
 
 	crypto->key_derived = 1;
+	crypto->key_seen = 0;
 	return 0;
 }
 EXPORT_SYMBOL_GPL(quic_crypto_key_update);
