@@ -8,6 +8,19 @@
  *    Xin Long <lucien.xin@gmail.com>
  */
 
+#define QUIC_TOKEN_FILTER_SHIFT		18
+#define QUIC_TOKEN_FILTER_BITS		BIT(QUIC_TOKEN_FILTER_SHIFT)
+#define QUIC_TOKEN_FILTER_HASHES	4
+
+/* Bloom filter of the NEW_TOKEN tokens used recently.  The older half is
+ * cleared once its tokens have expired.
+ */
+struct quic_token_filter {
+	unsigned long bits[2][BITS_TO_LONGS(QUIC_TOKEN_FILTER_BITS)];
+	u64 time; /* Start time of the current half */
+	u8 cur;   /* Index of the current half */
+};
+
 struct quic_packet {
 	struct quic_conn_id dcid; /* Dest Conn ID from received packet */
 	struct quic_conn_id scid; /* Source Conn ID from received packet */
@@ -18,6 +31,7 @@ struct quic_packet {
 	struct sk_buff_head backlog_list;  /* Packets waiting for crypto keys */
 	struct list_head frame_list; /* Frames to pack into packet for send */
 	struct sk_buff *head;        /* Head skb for packet bundling on send */
+	struct quic_token_filter *token_filter; /* Tokens used, if listening */
 	u32 version;   /* QUIC version used/selected during handshake */
 	u16 overhead;  /* QUIC header length excluding frames */
 	u16 padding;   /* Total padding bytes to append after frames */
