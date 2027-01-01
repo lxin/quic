@@ -117,6 +117,9 @@ static int quic_inet_listen(struct socket *sock, int backlog)
 	if (err)
 		goto free;
 
+	/* A token set for connect() must not be sent by a server. */
+	quic_data_free(quic_token(sk));
+
 	/* Set socket state to LISTENING and add to sock hash table. */
 	quic_set_state(sk, QUIC_SS_LISTENING);
 	sk->sk_max_ack_backlog = backlog;
