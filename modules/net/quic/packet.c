@@ -628,6 +628,14 @@ static struct sock *quic_packet_get_sock(struct sk_buff *skb, struct sock *usk)
 	 * (Used for receiving the first Client Initial packet).
 	 */
 	sk = quic_listen_sock_lookup(skb, &daddr, &saddr, usk, &alpns);
+	if (sk)
+		return sk;
+	/* A client may receive a stateless reset with a long header. */
+	sk = quic_sock_lookup(skb, &daddr, &saddr, usk, NULL);
+	if (sk && quic_is_serv(sk)) {
+		sock_put(sk);
+		sk = NULL;
+	}
 	if (!sk)
 		return ERR_PTR(-ENOENT);
 	return sk;
@@ -1774,6 +1782,20 @@ static int quic_packet_handshake_process(struct sock *sk, struct sk_buff *skb,
 		return quic_packet_process_error(sk, skb, err);
 
 	if (!quic_packet_addrs_valid(sk, skb, true)) {
+		kfree_skb(skb);
+		return -EINVAL;
+	}
+
+	/* rfc9000#section-10.3: endpoints MUST treat any packet ending in a
+	 * valid stateless reset token as a Stateless Reset, as other QUIC
+	 * versions might allow the use of a long header.
+	 */
+	if (!quic_packet_stateless_reset_process(sk, skb, gfp))
+		return 0;
+	/* The address + DCID lookup only matches a server, by the DCID of the
+	 * first Client Initial, so a client was matched by addresses only.
+	 */
+	if (cb->seqno == -1 && !is_serv) {
 		kfree_skb(skb);
 		return -EINVAL;
 	}
