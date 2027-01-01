@@ -56,6 +56,7 @@ struct quic_crypto {
 
 	u8 ticket_ready:1; /* True if a session ticket is ready to read */
 	u8 key_pending:1;  /* A key update is in progress */
+	u8 key_seen:1;     /* Peer packet with the current keys decrypted */
 	u8 key_derived:1;  /* Key derived for the key update */
 	u8 send_ready:1;   /* TX encryption context is initialized */
 	u8 recv_ready:1;   /* RX decryption context is initialized */
