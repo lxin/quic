@@ -108,11 +108,11 @@ int quic_crypto_set_token_secret(struct quic_crypto *crypto);
 
 int quic_crypto_generate_token(struct quic_crypto *crypto, void *addr,
 			       u32 addrlen, struct quic_conn_id *conn_id,
-			       u8 *token, u32 *tlen);
+			       u32 version, u8 *token, u32 *tlen);
 int quic_crypto_get_retry_tag(struct quic_crypto *crypto, struct sk_buff *skb,
 			      struct quic_conn_id *odcid, u32 version, u8 *tag);
 int quic_crypto_verify_token(struct quic_crypto *crypto, void *addr,
 			     u32 addrlen, struct quic_conn_id *conn_id,
-			     u8 *token, u32 len, u32 srtt);
+			     u32 version, u8 *token, u32 len, u32 srtt);
 
 void quic_crypto_free(struct quic_crypto *crypto);

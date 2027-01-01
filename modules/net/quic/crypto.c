@@ -1167,7 +1167,7 @@ static int quic_crypto_token_protect(struct quic_crypto *crypto, u8 *token,
 	}
 	memcpy(nonce, crypto->tx_iv[1], QUIC_IV_LEN);
 
-	/* Read counter value from token AAD (bytes 1-8) and XOR with IV. */
+	/* Read counter value, last in token AAD, and XOR with IV. */
 	clen = sizeof(c);
 	p = token + adlen - clen;
 	quic_get_int(&p, &clen, &c, clen);
@@ -1193,11 +1193,13 @@ out:
 
 /* Generate a Retry or address validation token.
  *
- * Builds a token containing the flag, counter value, timestamp, client address,
- * and original DCID. The flag and counter value are authenticated as AAD;
- * the timestamp, client address, and original DCID are encrypted with AES-GCM.
+ * Builds a token containing the flag, QUIC version, counter value, timestamp,
+ * client address, and original DCID. The flag, version and counter value are
+ * authenticated as AAD; the timestamp, client address, and original DCID are
+ * encrypted with AES-GCM.
  *
- * Token: [flag(1) | counter(8) | encrypted(ts | addr | conn_id) | tag(16)]
+ * Token: [flag(1) | version(4) | counter(8) | encrypted(ts | addr | conn_id) |
+ *         tag(16)]
  *
  * The AEAD nonce is derived by XORing the token IV with the counter value.
  *
@@ -1205,7 +1207,7 @@ out:
  */
 int quic_crypto_generate_token(struct quic_crypto *crypto, void *addr,
 			       u32 addrlen, struct quic_conn_id *conn_id,
-			       u8 *token, u32 *tlen)
+			       u32 version, u8 *token, u32 *tlen)
 {
 	u8 *token_buf, *p, flag = *token;
 	u64 ts = quic_ktime_get_us();
@@ -1213,8 +1215,8 @@ int quic_crypto_generate_token(struct quic_crypto *crypto, void *addr,
 	u64 counter;
 	int err;
 
-	len = sizeof(flag) + sizeof(counter) + tslen + addrlen + conn_id->len +
-	      QUIC_TAG_LEN;
+	len = sizeof(flag) + sizeof(version) + sizeof(counter) + tslen +
+	      addrlen + conn_id->len + QUIC_TAG_LEN;
 	token_buf = kmalloc(len, GFP_KERNEL);
 	if (!token_buf)
 		return -ENOMEM;
@@ -1223,13 +1225,15 @@ int quic_crypto_generate_token(struct quic_crypto *crypto, void *addr,
 	counter = crypto->tx_count[1]++;
 	p = token_buf;
 	p = quic_put_int(p, flag, sizeof(flag));
+	p = quic_put_int(p, version, sizeof(version));
 	p = quic_put_int(p, counter, sizeof(counter));
 	p = quic_put_int(p, ts, tslen);
 	p = quic_put_data(p, addr, addrlen);
 	quic_put_data(p, conn_id->data, conn_id->len);
 
 	err = quic_crypto_token_protect(crypto, token_buf, len,
-					sizeof(flag) + sizeof(counter), true);
+					sizeof(flag) + sizeof(version) +
+					sizeof(counter), true);
 	if (err)
 		goto out;
 
@@ -1243,33 +1247,35 @@ EXPORT_SYMBOL_GPL(quic_crypto_generate_token);
 
 /* Validate a Retry or address validation token.
  *
- * Decrypts and authenticates the token, checks the client address and validates
- * the timestamp against the timeout selected by the token flag. A Retry token's
- * timeout scales with @srtt, the initial RTT of the listening socket, but never
- * drops below a floor of QUIC_TOKEN_TIMEOUT_RETRY (3 seconds). For a Retry
- * token, extracts the original destination connection ID.
+ * Decrypts and authenticates the token, checks the QUIC version and the client
+ * address, and validates the timestamp against the timeout selected by the token
+ * flag. A Retry token's timeout scales with @srtt, the initial RTT of the
+ * listening socket, but never drops below a floor of QUIC_TOKEN_TIMEOUT_RETRY
+ * (3 seconds). For a Retry token, extracts the original destination connection
+ * ID.
  *
- * Token: [flag(1) | counter(8) | encrypted(ts | addr | conn_id) | tag(16)]
+ * Token: [flag(1) | version(4) | counter(8) | encrypted(ts | addr | conn_id) |
+ *         tag(16)]
  *
  * Return: 0 on success or a negative error code on failure.
  */
 int quic_crypto_verify_token(struct quic_crypto *crypto, void *addr,
 			     u32 addrlen, struct quic_conn_id *conn_id,
-			     u8 *token, u32 len, u32 srtt)
+			     u32 version, u8 *token, u32 len, u32 srtt)
 {
-	u64 t, ts = quic_ktime_get_us(), timeout;
+	u32 tslen, hlen = sizeof(u8) + sizeof(version) + sizeof(u64);
+	u64 t, v, ts = quic_ktime_get_us(), timeout;
 	u8 *token_buf, *p, flag;
-	u32 tslen = sizeof(ts);
 	int err;
 
-	if (len < sizeof(flag) + sizeof(u64) + tslen + addrlen + QUIC_TAG_LEN)
+	tslen = sizeof(ts);
+	if (len < hlen + tslen + addrlen + QUIC_TAG_LEN)
 		return -EINVAL;
 	token_buf = kmemdup(token, len, GFP_KERNEL);
 	if (!token_buf)
 		return -ENOMEM;
 
-	err = quic_crypto_token_protect(crypto, token_buf, len,
-					sizeof(flag) + sizeof(u64), false);
+	err = quic_crypto_token_protect(crypto, token_buf, len, hlen, false);
 	if (err)
 		goto out;
 
@@ -1277,6 +1283,12 @@ int quic_crypto_verify_token(struct quic_crypto *crypto, void *addr,
 	p = token_buf;
 	flag = *p++;
 	len -= sizeof(flag);
+
+	/* rfc9369#section-5: servers MUST NOT accept a token issued from a
+	 * different version.
+	 */
+	if (!quic_get_int(&p, &len, &v, sizeof(version)) || v != version)
+		goto out;
 
 	/* Skip counter value (already used for nonce derivation). */
 	p += sizeof(u64);
