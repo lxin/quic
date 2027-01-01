@@ -2206,6 +2206,11 @@ static int quic_sock_connection_migrate(struct sock *sk, struct sockaddr *addr,
 	 */
 	if (!quic_conn_id_active(quic_dest(sk))->len)
 		return -EINVAL;
+	/* rfc9000#section-9.5: an endpoint MUST NOT reuse a connection ID when
+	 * sending from more than one local address.
+	 */
+	if (quic_dest(sk)->use_count < 2)
+		return -EAGAIN;
 	/* Migration requires matching address family. */
 	if (a.sa.sa_family != quic_path_saddr(paths, 0)->sa.sa_family)
 		return -EINVAL;
