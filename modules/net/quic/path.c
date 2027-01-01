@@ -359,6 +359,14 @@ bool quic_path_detect_alt(struct quic_path_group *paths, union quic_addr *sa,
 	if (local && paths->disable_saddr_alt)
 		return false;
 
+	/* Path 1 is reserved for the preferred address, but the client uses a
+	 * new address on the original path, e.g. after a NAT rebinding.
+	 */
+	if (!late && !local && paths->pref_addr &&
+	    quic_path_alt_state(paths, QUIC_PATH_ALT_NONE) &&
+	    !quic_path_daddr(paths, 1)->v4.sin_port)
+		quic_path_unbind(sk, paths, 1);
+
 	if (!quic_path_saddr(paths, 1)->v4.sin_port) {
 		if (late)
 			return false;
@@ -372,6 +380,7 @@ bool quic_path_detect_alt(struct quic_path_group *paths, union quic_addr *sa,
 		if (late)
 			return false;
 		quic_path_set_daddr(paths, 1, da);
+		paths->pref_addr = 0; /* Used or given up. */
 	}
 
 	return quic_cmp_sk_addr(sk, quic_path_daddr(paths, 1), da);
