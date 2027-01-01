@@ -287,6 +287,7 @@ void quic_path_swap(struct quic_path_group *paths)
 	struct quic_path path = paths->path[0];
 
 	paths->alt_probes = 0;
+	paths->alt_limited = 0;
 	paths->alt_state = QUIC_PATH_ALT_SWAPPED;
 
 	/* Protect path[0] modifications with seqcount for RCU readers in
@@ -318,6 +319,7 @@ out:
 void quic_path_unbind(struct sock *sk, struct quic_path_group *paths, u8 path)
 {
 	paths->alt_probes = 0;
+	paths->alt_limited = 0;
 	paths->alt_state = QUIC_PATH_ALT_NONE;
 
 	quic_path_set_udp_sk(&paths->path[path], NULL);
@@ -371,6 +373,9 @@ bool quic_path_detect_alt(struct quic_path_group *paths, union quic_addr *sa,
 	if (!quic_path_daddr(paths, 1)->v4.sin_port) {
 		if (late)
 			return false;
+		paths->alt_limited = remote;
+		paths->alt_sndlen = 0;
+		paths->alt_rcvlen = 0;
 		quic_path_set_daddr(paths, 1, da);
 	}
 

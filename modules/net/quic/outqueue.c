@@ -27,11 +27,16 @@ static bool quic_outq_limit_check(struct sock *sk, struct quic_frame *frame)
 		return true;
 
 	len = packet->len + frame->len + frame->padding;
-	/* Such packets are padded to 1200 bytes later. */
-	if ((frame->level == QUIC_CRYPTO_INITIAL &&
-	     quic_frame_ack_eliciting(frame->type)) ||
-	    quic_frame_path_validating(frame->type))
+	if (packet->path && frame->path && paths->alt_limited) {
+		/* The padding is limited too, see quic_packet_app_create(). */
+		if (len > quic_path_alt_credit(paths))
+			return true;
+	} else if ((frame->level == QUIC_CRYPTO_INITIAL &&
+		    quic_frame_ack_eliciting(frame->type)) ||
+		   quic_frame_path_validating(frame->type)) {
+		/* Such packets are padded to 1200 bytes later. */
 		len = max_t(u32, len, QUIC_MIN_UDP_PAYLOAD);
+	}
 
 	/* Enforce congestion control for ack-eliciting frames except PING. */
 	if (!outq->single && quic_frame_ack_eliciting(frame->type) &&
@@ -97,8 +102,18 @@ static void quic_outq_transmit_ctrl(struct sock *sk, u8 level, gfp_t gfp)
 		if (frame->level != level)
 			continue;
 		quic_packet_config(sk, frame->level, frame->path);
-		if (quic_outq_limit_check(sk, frame))
-			break;
+		if (quic_outq_limit_check(sk, frame)) {
+			if (!packet->path || !frame->path)
+				break;
+			/* Only the alternate path is blocked.  An ACK can also
+			 * be sent on the active one.
+			 */
+			if (quic_frame_sack(frame->type)) {
+				frame->path = 0;
+				next = frame;
+			}
+			continue;
+		}
 		if (quic_packet_tail(sk, frame))
 			continue; /* Frame appended. */
 		/* Flush already appended frames before processing this one. */

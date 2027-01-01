@@ -2023,6 +2023,8 @@ static int quic_packet_path_alt_detect(struct sock *sk, struct sk_buff *skb,
 
 	cb->path = quic_path_detect_alt(paths, &packet->daddr, &packet->saddr,
 					sk, cb->number < space->max_pn_seen);
+	if (cb->path && paths->alt_limited)
+		paths->alt_rcvlen += cb->number_offset + cb->length;
 	if (cb->number < space->max_pn_seen || !cb->path ||
 	    quic_conn_id_select_alt(dest, cb->seqno == source->active->number))
 		return 0;
@@ -2487,6 +2489,8 @@ static void quic_packet_pack_frames(struct sock *sk, struct sk_buff *skb,
 			quic_frame_put(frame);
 			continue;
 		}
+		if (frame->type == QUIC_FRAME_PATH_CHALLENGE && packet->path)
+			paths->alt_small = packet->len < QUIC_MIN_UDP_PAYLOAD;
 		if (frame->number < 0) {
 			/* First time sending: record packet number and adjust
 			 * unsent byte count.
@@ -2508,6 +2512,8 @@ static void quic_packet_pack_frames(struct sock *sk, struct sk_buff *skb,
 	 */
 	if (quic_is_serv(sk) && !paths->validated)
 		paths->ampl_sndlen += packet->len;
+	if (packet->path && paths->alt_limited)
+		paths->alt_sndlen += packet->len;
 
 	if (!sent) /* Packet doesn't need ACK/loss tracking. */
 		return;
@@ -2794,6 +2800,7 @@ static int quic_packet_number_check(struct sock *sk, gfp_t gfp)
 static struct sk_buff *quic_packet_app_create(struct sock *sk, gfp_t gfp)
 {
 	struct quic_conn_id_set *id_set = quic_dest(sk);
+	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_packet *packet = quic_packet(sk);
 	struct quic_packet_sent *sent = NULL;
 	struct quic_conn_id *active;
@@ -2812,6 +2819,13 @@ static struct sk_buff *quic_packet_app_create(struct sock *sk, gfp_t gfp)
 			 * bytes.
 			 */
 			len = QUIC_MIN_UDP_PAYLOAD;
+			/* ... unless the anti-amplification limit for the path
+			 * does not permit it.  Then it is validated again with
+			 * 1200 bytes later (rfc9000#section-8.2.1).
+			 */
+			if (packet->path && paths->alt_limited &&
+			    len > quic_path_alt_credit(paths))
+				len = (u32)quic_path_alt_credit(paths);
 			if (packet->len < len) {
 				packet->padding += (len - packet->len);
 				packet->len = len;
