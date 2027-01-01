@@ -2302,6 +2302,16 @@ static int quic_frame_path_response_process(struct sock *sk,
 	if (!quic_path_alt_state(paths, QUIC_PATH_ALT_PROBING))
 		goto out;
 
+	if (paths->alt_small) {
+		/* rfc9000#section-8.2.1: the peer address is valid now, but the
+		 * path MUST be validated again with 1200 bytes.
+		 */
+		paths->alt_limited = 0;
+		paths->alt_probes = 0;
+		quic_outq_probe_path_alt(sk, true, gfp);
+		goto out;
+	}
+
 	/* If this was a probe for connection migration, Promotes the alternate
 	 * path (path[1]) to become the new active path.
 	 */

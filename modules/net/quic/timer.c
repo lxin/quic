@@ -92,6 +92,7 @@ static void quic_timer_loss_timeout(struct timer_list *t)
 void quic_timer_path_handler(struct sock *sk)
 {
 	struct quic_path_group *paths = quic_paths(sk);
+	u16 type = QUIC_FRAME_PATH_CHALLENGE;
 	struct quic_probeinfo info = {};
 	gfp_t gfp = GFP_ATOMIC;
 	u64 timeout;
@@ -102,8 +103,10 @@ void quic_timer_path_handler(struct sock *sk)
 	if (quic_path_alt_state(paths, QUIC_PATH_ALT_PROBING)) {
 		/* Increment probe attempts; give up if exceeded max allowed. */
 		if (paths->alt_probes++ < QUIC_MAX_ALT_PROBES) {
-			quic_outq_transmit_frame(sk, QUIC_FRAME_PATH_CHALLENGE,
-						 NULL, 1, false, gfp);
+			/* The last one may still wait for the path limit. */
+			if (!quic_outq_control_find(sk, type, 1))
+				quic_outq_transmit_frame(sk, type, NULL, 1,
+							 false, gfp);
 			timeout = max_t(u32, quic_cong(sk)->pto * 2,
 					QUIC_MIN_PATH_TIMEOUT);
 			goto out;

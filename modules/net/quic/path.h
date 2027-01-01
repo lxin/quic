@@ -77,6 +77,8 @@ struct quic_path_group {
 	/* Anti-amplification limit (rfc9000#section-8) */
 	u32 ampl_sndlen; /* Bytes sent before address is validated */
 	u32 ampl_rcvlen; /* Bytes received to lift amplification limit */
+	u64 alt_sndlen;  /* Same as above, but for the alternate path */
+	u64 alt_rcvlen;
 
 	/* MTU discovery handling */
 	struct { /* PLPMTUD probing (rfc8899) */
@@ -108,6 +110,8 @@ struct quic_path_group {
 	u8 pref_addr:1; /* Preferred address offered (rfc9000#section-18.2) */
 	u8 alt_probes;  /* Number of PATH_CHALLENGE probes sent */
 	u8 alt_state;   /* Connection migration state (see above) */
+	u8 alt_limited:1; /* Alternate path has an unvalidated peer address */
+	u8 alt_small:1;   /* Last PATH_CHALLENGE was sent in < 1200 bytes */
 };
 
 static inline union quic_addr *quic_path_saddr(struct quic_path_group *paths,
@@ -155,6 +159,16 @@ static inline void quic_path_set_alt_state(struct quic_path_group *paths,
 					   u8 state)
 {
 	paths->alt_state = state;
+}
+
+/* rfc9000#section-8: bytes that can still be sent to the unvalidated peer
+ * address of the alternate path.
+ */
+static inline u64 quic_path_alt_credit(struct quic_path_group *paths)
+{
+	u64 limit = paths->alt_rcvlen * 3;
+
+	return limit > paths->alt_sndlen ? limit - paths->alt_sndlen : 0;
 }
 
 /* Returns the destination Connection ID (DCID) used for identifying the
