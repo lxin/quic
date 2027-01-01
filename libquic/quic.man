@@ -1280,6 +1280,29 @@ uint8_t *opt;
 .RE
 
 .PP
+.B QUIC_SOCKOPT_EARLY_DATA
+
+.RS 4
+.PP
+Gets whether the server accepted the 0-RTT data of a client. The userspace
+handshake sets it to `QUIC_EARLY_DATA_ACCEPTED` or `QUIC_EARLY_DATA_REJECTED`
+before the application secrets. If rejected, the kernel sends the data again in
+1-RTT packets.
+.PP
+The `optval` type is:
+
+.nf
+enum quic_early_data_status {
+  QUIC_EARLY_DATA_NONE,      /* no 0-RTT keys were set */
+  QUIC_EARLY_DATA_PENDING,   /* 0-RTT keys set, result not known */
+  QUIC_EARLY_DATA_ACCEPTED,
+  QUIC_EARLY_DATA_REJECTED,
+};
+uint32_t *opt;
+.fi
+.RE
+
+.PP
 .B QUIC_SOCKOPT_CRYPTO_SECRET
 
 .RS 4

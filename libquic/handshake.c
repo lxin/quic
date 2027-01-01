@@ -69,6 +69,7 @@ struct quic_handshake_ctx {
 	uint8_t completed:1;
 	uint8_t is_serv:1;
 	uint8_t alert_set:1;
+	uint8_t early_data:1;
 	uint8_t alert;
 	struct quic_handshake_step_internal next_step;
 };
@@ -395,6 +396,19 @@ static gnutls_record_encryption_level_t quic_tls_crypto_level(uint8_t level)
 	}
 }
 
+/* Tell the kernel if the server accepted the 0-RTT data.  An older kernel does
+ * not know the option and sends the data again after it is declared lost.
+ */
+static void quic_early_data_report(struct quic_handshake_ctx *ctx, int sockfd)
+{
+	uint32_t status = QUIC_EARLY_DATA_REJECTED;
+
+	if (gnutls_session_get_flags(ctx->session) & GNUTLS_SFLAGS_EARLY_DATA)
+		status = QUIC_EARLY_DATA_ACCEPTED;
+	if (setsockopt(sockfd, SOL_QUIC, QUIC_SOCKOPT_EARLY_DATA, &status, sizeof(status)))
+		quic_log_debug("socket setsockopt early data error %d", errno);
+}
+
 static int quic_set_secret(gnutls_session_t session, gnutls_record_encryption_level_t level,
 			   const void *rx_secret, const void *tx_secret, size_t secretlen)
 {
@@ -418,6 +432,10 @@ static int quic_set_secret(gnutls_session_t session, gnutls_record_encryption_le
 	sockfd = gnutls_transport_get_int(session);
 	secret.level = quic_crypto_level(level);
 	secret.type = quic_tls_cipher_type(type);
+	if (!ctx->is_serv && secret.level == QUIC_CRYPTO_APP && ctx->early_data) {
+		quic_early_data_report(ctx, sockfd);
+		ctx->early_data = 0;
+	}
 	if (tx_secret) {
 		secret.send = 1;
 		memcpy(secret.secret, tx_secret, secretlen);
@@ -427,6 +445,8 @@ static int quic_set_secret(gnutls_session_t session, gnutls_record_encryption_le
 			quic_log_error("socket setsockopt tx secret error %d %u", errno, level);
 			return -1;
 		}
+		if (secret.level == QUIC_CRYPTO_EARLY)
+			ctx->early_data = 1;
 	}
 	if (rx_secret) {
 		secret.send = 0;

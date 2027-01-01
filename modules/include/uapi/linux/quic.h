@@ -86,6 +86,14 @@ struct quic_stream_info {
 #define QUIC_SOCKOPT_SESSION_TICKET			12
 #define QUIC_SOCKOPT_CRYPTO_SECRET			13
 #define QUIC_SOCKOPT_TRANSPORT_PARAM_EXT		14
+#define QUIC_SOCKOPT_EARLY_DATA				15
+
+enum quic_early_data_status {
+	QUIC_EARLY_DATA_NONE,		/* No 0-RTT keys were set */
+	QUIC_EARLY_DATA_PENDING,	/* 0-RTT keys set, result not known */
+	QUIC_EARLY_DATA_ACCEPTED,
+	QUIC_EARLY_DATA_REJECTED,
+};
 
 #define QUIC_VERSION_V1			0x1
 #define QUIC_VERSION_V2			0x6b3343cf
