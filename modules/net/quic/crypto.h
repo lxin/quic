@@ -51,6 +51,11 @@ struct quic_crypto {
 	/* Timestamp 1st packet sent after key update */
 	u64 key_update_send_time;
 	u64 key_update_time; /* Duration to retain old keys after key update */
+	/* Packet numbers plus one, or 0: the smallest received with the new
+	 * keys during a key update, and the largest received with older keys.
+	 */
+	u64 key_update_pn;
+	u64 key_old_pn;
 	u64 rx_fails;        /* Failures decrypted */
 	u32 version;         /* QUIC version in use */
 
