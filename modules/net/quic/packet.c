@@ -2021,14 +2021,8 @@ static int quic_packet_path_alt_detect(struct sock *sk, struct sk_buff *skb,
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
 	u64 seqno;
 
-	/* Reordered packets can use an existing alternate, not create one. */
-	if (cb->number < space->max_pn_seen &&
-	    (!quic_path_saddr(paths, 1)->v4.sin_port ||
-	     !quic_path_daddr(paths, 1)->v4.sin_port))
-		return 0;
-
-	cb->path = quic_path_detect_alt(paths, &packet->daddr,
-					&packet->saddr, sk);
+	cb->path = quic_path_detect_alt(paths, &packet->daddr, &packet->saddr,
+					sk, cb->number < space->max_pn_seen);
 	if (cb->number < space->max_pn_seen || !cb->path ||
 	    quic_conn_id_select_alt(dest, cb->seqno == source->active->number))
 		return 0;

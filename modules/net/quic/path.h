@@ -171,7 +171,7 @@ int quic_packet_rcv(struct sock *sk, struct sk_buff *skb, bool icmp);
 void quic_path_init(struct quic_path_group *paths);
 
 bool quic_path_detect_alt(struct quic_path_group *paths, union quic_addr *sa,
-			  union quic_addr *da, struct sock *sk);
+			  union quic_addr *da, struct sock *sk, bool late);
 void quic_path_share_usock(struct quic_path_group *npaths,
 			   struct quic_path_group *paths);
 

@@ -332,6 +332,9 @@ void quic_path_unbind(struct sock *sk, struct quic_path_group *paths, u8 path)
  * alternate path detection is not disabled, the function updates the alternate
  * path slot (path[1]) with the new addresses.
  *
+ * When @late is true (a reordered packet), it only matches addresses already
+ * recorded in the alternate slot and never populates an empty one.
+ *
  * This is typically called on packet receive to detect new possible network
  * paths (e.g., NAT rebinding, mobility).
  *
@@ -340,7 +343,7 @@ void quic_path_unbind(struct sock *sk, struct quic_path_group *paths, u8 path)
  * addresses don't match the alternate path.
  */
 bool quic_path_detect_alt(struct quic_path_group *paths, union quic_addr *sa,
-			  union quic_addr *da, struct sock *sk)
+			  union quic_addr *da, struct sock *sk, bool late)
 {
 	bool remote = !quic_cmp_sk_addr(sk, quic_path_daddr(paths, 0), da);
 	bool local = !quic_cmp_sk_addr(sk, quic_path_saddr(paths, 0), sa);
@@ -356,14 +359,20 @@ bool quic_path_detect_alt(struct quic_path_group *paths, union quic_addr *sa,
 	if (local && paths->disable_saddr_alt)
 		return false;
 
-	if (!quic_path_saddr(paths, 1)->v4.sin_port)
+	if (!quic_path_saddr(paths, 1)->v4.sin_port) {
+		if (late)
+			return false;
 		quic_path_set_saddr(paths, 1, sa);
+	}
 
 	if (!quic_cmp_sk_addr(sk, quic_path_saddr(paths, 1), sa))
 		return false;
 
-	if (!quic_path_daddr(paths, 1)->v4.sin_port)
+	if (!quic_path_daddr(paths, 1)->v4.sin_port) {
+		if (late)
+			return false;
 		quic_path_set_daddr(paths, 1, da);
+	}
 
 	return quic_cmp_sk_addr(sk, quic_path_daddr(paths, 1), da);
 }
