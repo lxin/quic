@@ -787,21 +787,16 @@ static bool quic_outq_peer_validated(struct sock *sk)
 /* Update the timeouts derived from the PTO after an RTT sample.
  *
  * rfc9000#section-10.1: the idle timeout is at least three times the
- * current PTO, which includes max_ack_delay once confirmed.  inq->timeout
- * is separate from the max_idle_timeout parameter, so raise it here.
+ * current PTO, which includes max_ack_delay once confirmed.
  */
 static void quic_outq_sync_timeouts(struct sock *sk, u32 pto, u8 level)
 {
-	struct quic_inqueue *inq = quic_inq(sk);
-
 	quic_pnspace(sk, level)->max_time_limit = pto * 2;
 	quic_crypto(sk, level)->key_update_time = pto * 2;
 
-	if (!inq->timeout)
-		return;
 	if (quic_is_confirmed(sk))
 		pto += quic_outq(sk)->max_ack_delay;
-	inq->timeout = max(inq->timeout, pto * 3);
+	quic_inq_update_timeout(sk, pto);
 }
 
 /* rfc9002#section-a.7: OnAckReceived()

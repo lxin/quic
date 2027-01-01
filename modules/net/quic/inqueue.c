@@ -672,6 +672,18 @@ bool quic_inq_has_crypto_data(struct sock *sk)
 	return frame->level != QUIC_CRYPTO_APP;
 }
 
+/* rfc9000#section-10.1: the idle timeout is at least three times the current
+ * PTO.
+ */
+void quic_inq_update_timeout(struct sock *sk, u32 pto)
+{
+	struct quic_inqueue *inq = quic_inq(sk);
+
+	inq->timeout = inq->idle_timeout;
+	if (inq->timeout)
+		inq->timeout = max(inq->timeout, pto * 3);
+}
+
 /* Configure inqueue from transport parameters. */
 void quic_inq_set_param(struct sock *sk, struct quic_transport_param *p)
 {
@@ -681,11 +693,12 @@ void quic_inq_set_param(struct sock *sk, struct quic_transport_param *p)
 
 	if (p->remote) {
 		if (!inq->max_idle_timeout || !p->max_idle_timeout)
-			inq->timeout = inq->max_idle_timeout +
-				       p->max_idle_timeout;
+			inq->idle_timeout = inq->max_idle_timeout +
+					    p->max_idle_timeout;
 		else
-			inq->timeout = min(inq->max_idle_timeout,
-					   p->max_idle_timeout);
+			inq->idle_timeout = min(inq->max_idle_timeout,
+						p->max_idle_timeout);
+		quic_inq_update_timeout(sk, quic_cong(sk)->pto);
 
 		packet->taglen = QUIC_TAG_LEN;
 		if (inq->disable_1rtt_encryption && p->disable_1rtt_encryption)
@@ -704,7 +717,8 @@ void quic_inq_set_param(struct sock *sk, struct quic_transport_param *p)
 	inq->max_ack_delay = p->max_ack_delay;
 	inq->max_data = p->max_data;
 
-	inq->timeout = inq->max_idle_timeout;
+	inq->idle_timeout = inq->max_idle_timeout;
+	quic_inq_update_timeout(sk, quic_cong(sk)->pto);
 	inq->max_bytes = inq->max_data;
 
 	if (sk->sk_userlocks & SOCK_RCVBUF_LOCK)
