@@ -695,10 +695,8 @@ int quic_crypto_decrypt(struct quic_crypto *crypto, struct sk_buff *skb,
 		if (unlikely(atomic_read(&crypto->async_pending[phase])))
 			return -EBUSY;
 		err = quic_crypto_key_update(crypto); /* Perform key update. */
-		if (err) {
-			cb->errcode = QUIC_TRANSPORT_ERROR_KEY_UPDATE;
+		if (err) /* Local failure, the packet is not verified yet. */
 			return err;
-		}
 		cb->sync = 1;
 		cb->key_update = 1; /* Mark packet as triggering key update. */
 	}
