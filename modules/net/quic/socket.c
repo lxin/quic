@@ -2763,6 +2763,8 @@ done:
 		goto err;
 out:
 	quic_crypto_discard(quic_crypto(sk, QUIC_CRYPTO_EARLY));
+	/* Only 0-RTT packets that cannot be decrypted are left. */
+	__skb_queue_purge(&packet->backlog_list);
 	/* Send NEW_CONNECTION_ID frames to reach maximum connection IDs. */
 	err = quic_outq_transmit_new_conn_id(sk, 0, 0, cork, gfp);
 	if (err)
