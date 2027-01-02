@@ -753,8 +753,16 @@ int quic_inq_event_recv(struct sock *sk, u8 event, void *data, u32 len,
 	frame->event = 1; /* Mark this frame as an event. */
 	frame->bytes = frame->len;
 
-	/* Insert event frame ahead of stream or dgram data. */
+	/* Events caused by 0-RTT data wait for the end of the handshake, like
+	 * the data, or the TLS handshake in user space would read them.
+	 */
 	head = &inq->recv_list;
+	if (event != QUIC_EVENT_CONNECTION_CLOSE &&
+	    !quic_crypto(sk, QUIC_CRYPTO_APP)->recv_ready)
+		head = &inq->early_list;
+	else
+		inq->unread_bytes += frame->bytes;
+	/* Insert event frame ahead of stream or dgram data. */
 	list_for_each_entry(pos, head, list) {
 		if (!pos->level && !pos->event) {
 			head = &pos->list;
@@ -762,7 +770,6 @@ int quic_inq_event_recv(struct sock *sk, u8 event, void *data, u32 len,
 		}
 	}
 	quic_inq_rcharge(frame, sk);
-	inq->unread_bytes += frame->bytes;
 	list_add_tail(&frame->list, head);
 	sk->sk_data_ready(sk);
 	return 0;
