@@ -1117,6 +1117,15 @@ static int quic_packet_listen_process(struct sock *sk, struct sk_buff *skb,
 		kfree_skb(skb);
 		return err;
 	}
+	/* rfc9287#section-3.1: a client may only clear the Fixed Bit in its first
+	 * Initial packets if they carry a token from an earlier connection.  The
+	 * socket of the connection checks if grease_quic_bit is advertised.
+	 */
+	if (!quic_hshdr(skb)->fixed && !token.len) {
+		QUIC_INC_STATS(net, QUIC_MIB_PKT_INVHDRDROP);
+		kfree_skb(skb);
+		return -EINVAL;
+	}
 	if (token.len)
 		toff = token.data - skb->data;
 
