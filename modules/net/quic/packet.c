@@ -1582,6 +1582,7 @@ static int quic_packet_handshake_header_process(struct sock *sk,
 	bool is_serv = quic_is_serv(sk);
 	struct quic_crypto *crypto;
 	struct quic_data token;
+	bool check_scid;
 	u64 length;
 	int err;
 
@@ -1612,8 +1613,10 @@ static int quic_packet_handshake_header_process(struct sock *sk,
 	/* rfc9000#section-7.2: once a client has received a valid Initial
 	 * packet from the server, it MUST discard any subsequent packet it
 	 * receives on that connection with a different Source Connection ID.
+	 * A server MUST discard such Initial packets.
 	 */
-	if (!is_serv && paths->serv_scid &&
+	check_scid = is_serv ? type == QUIC_PACKET_INITIAL : paths->serv_scid;
+	if (check_scid &&
 	    quic_conn_id_cmp(quic_conn_id_active(quic_dest(sk)), &packet->scid))
 		return -EINVAL;
 	if (version != expected) {
