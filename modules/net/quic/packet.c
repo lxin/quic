@@ -1745,7 +1745,7 @@ out:
 	/* Shared path timer: keepalive when not ALT probing. */
 	if (!quic_path_alt_state(paths, QUIC_PATH_ALT_PROBING))
 		quic_timer_reset(sk, QUIC_TIMER_PATH,
-				paths->keepalive_interval);
+				 paths->keepalive_interval);
 }
 
 /* Process an incoming long-header QUIC packet during the handshake phase. This
