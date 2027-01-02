@@ -2867,7 +2867,8 @@ int quic_frame_process(struct sock *sk, struct quic_frame *frame, gfp_t gfp)
 			 * endpoint received a frame that was badly formatted.
 			 */
 			if (ret == -EBADMSG)
-				cb->errcode = QUIC_TRANSPORT_ERROR_FRAME_ENCODING;
+				cb->errcode =
+					QUIC_TRANSPORT_ERROR_FRAME_ENCODING;
 			return ret;
 		}
 		pr_debug("%s: done, type: %x, level: %d\n", __func__, type,
