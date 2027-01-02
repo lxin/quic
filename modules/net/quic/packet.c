@@ -3137,6 +3137,8 @@ xmit:
 	return 0;
 }
 
+#define QUIC_NOMEM_RETRY_NS	(10 * NSEC_PER_MSEC)
+
 /* Create and transmit a new QUIC packet. */
 int quic_packet_create_and_xmit(struct sock *sk, gfp_t gfp)
 {
@@ -3153,6 +3155,11 @@ int quic_packet_create_and_xmit(struct sock *sk, gfp_t gfp)
 	else
 		skb = quic_packet_app_create(sk, gfp);
 	if (!skb) {
+		/* The frames are queued again.  With nothing in flight, no
+		 * other timer would send them.
+		 */
+		quic_timer_start(sk, QUIC_TIMER_PACE,
+				 ktime_get_ns() + QUIC_NOMEM_RETRY_NS);
 		err = -ENOMEM;
 		goto err;
 	}
