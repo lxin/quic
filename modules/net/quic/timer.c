@@ -33,7 +33,6 @@ out:
 
 void quic_timer_sack_handler(struct sock *sk)
 {
-	struct quic_pnspace *space = quic_pnspace(sk, QUIC_CRYPTO_APP);
 	struct quic_inqueue *inq = quic_inq(sk);
 	struct quic_connection_close c = {};
 	gfp_t gfp = GFP_ATOMIC;
@@ -55,10 +54,19 @@ void quic_timer_sack_handler(struct sock *sk)
 		return;
 	}
 
-	if (inq->sack_flag == QUIC_SACK_FLAG_APP && space->sack_pending) {
-		space->need_sack = 1; /* Request APP-level ACK. */
-		space->sack_path = 0; /* Send ACK on active path. */
-		space->sack_pending = 0;
+	/* The earliest delayed ACK arms the timer shared by all paths. */
+	if (inq->sack_flag == QUIC_SACK_FLAG_APP) {
+		struct quic_pnspace *space;
+		u8 id;
+
+		quic_for_each_path(quic_paths(sk), id, 0) {
+			space = quic_pnspace(sk, QUIC_CRYPTO_APP, id);
+			if (!space || !space->sack_pending)
+				continue;
+			space->need_sack = 1;
+			space->sack_path = quic_slot_id(id);
+			space->sack_pending = 0;
+		}
 	}
 
 	/* Transmit queued frames, including ACKs. */
@@ -94,24 +102,32 @@ void quic_timer_path_handler(struct sock *sk)
 	struct quic_path_group *paths = quic_paths(sk);
 	struct quic_probeinfo info = {};
 	gfp_t gfp = GFP_ATOMIC;
-	u64 timeout;
+	bool pending;
 
 	if (quic_is_closed(sk))
 		return;
 
+	pending = quic_mp_retransmit_probe(sk, gfp);
+	if (quic_is_closed(sk))
+		return;
 	if (quic_path_alt_state(paths, QUIC_PATH_ALT_PROBING)) {
+		struct quic_path *path = &paths->path[1];
+
+		if (path->expires > quic_ktime_get_us())
+			return quic_timer_reset_path(sk);
 		/* Increment probe attempts; give up if exceeded max allowed. */
-		if (paths->alt_probes++ < QUIC_MAX_ALT_PROBES) {
-			quic_outq_transmit_frame(sk, QUIC_FRAME_PATH_CHALLENGE,
-						 NULL, 1, false, gfp);
-			timeout = max_t(u32, quic_cong(sk)->pto * 2,
-					QUIC_MIN_PATH_TIMEOUT);
-			goto out;
+		if (path->probes++ < QUIC_MAX_ALT_PROBES) {
+			quic_path_probe(sk, 1, false, gfp);
+			path->expires = quic_path_probe_deadline(sk);
+			return quic_timer_reset_path(sk);
 		}
 		/* Probing failed; drop the alternate path. */
 		quic_path_unbind(sk, paths, 1);
 		quic_outq_update_path(sk);
 	}
+
+	if (pending || !paths->keepalive_interval)
+		return quic_timer_reset_path(sk);
 
 	/* Send PING to keep the path alive and help detect NAT rebinding. */
 	info.level = QUIC_CRYPTO_APP;
@@ -121,9 +137,7 @@ void quic_timer_path_handler(struct sock *sk)
 			info.level = QUIC_CRYPTO_INITIAL;
 	}
 	quic_outq_transmit_frame(sk, QUIC_FRAME_PING, &info, 0, false, gfp);
-	timeout = paths->keepalive_interval;
-out:
-	quic_timer_reset(sk, QUIC_TIMER_PATH, timeout);
+	quic_timer_reset_path(sk);
 }
 
 static void quic_timer_path_timeout(struct timer_list *t)
@@ -180,11 +194,16 @@ void quic_timer_start(struct sock *sk, u8 type, u64 timeout)
 	if (type == QUIC_TIMER_PACE) {
 		hr = quic_timer(sk, type);
 
-		if (!hrtimer_is_queued(hr)) {
-			hrtimer_start(hr, ns_to_ktime(timeout),
-				      HRTIMER_MODE_ABS_PINNED_SOFT);
+		if (hrtimer_is_queued(hr)) {
+			/* Keep the earliest pacing deadline across paths. */
+			if (timeout >= ktime_to_ns(hrtimer_get_expires(hr)) ||
+			    hrtimer_try_to_cancel(hr) != 1)
+				return;
+		} else {
 			sock_hold(sk);
 		}
+		hrtimer_start(hr, ns_to_ktime(timeout),
+			      HRTIMER_MODE_ABS_PINNED_SOFT);
 		return;
 	}
 
@@ -243,4 +262,34 @@ void quic_timer_free(struct sock *sk)
 	quic_timer_stop(sk, QUIC_TIMER_PATH);
 	quic_timer_stop(sk, QUIC_TIMER_PMTU);
 	quic_timer_stop(sk, QUIC_TIMER_PACE);
+}
+
+u64 quic_path_probe_deadline(struct sock *sk)
+{
+	return quic_ktime_get_us() + max_t(u32, quic_cong(sk, 0)->pto * 2,
+					   QUIC_MIN_PATH_TIMEOUT);
+}
+
+void quic_timer_reset_path(struct sock *sk)
+{
+	u64 timeout = quic_paths(sk)->keepalive_interval;
+	u64 probe = quic_mp_probe_timeout(sk);
+
+	if (quic_path_alt_state(quic_paths(sk), QUIC_PATH_ALT_PROBING))
+		timeout = 0;
+	if (probe) {
+		struct timer_list *timer = quic_timer(sk, QUIC_TIMER_PATH);
+		unsigned long expires;
+
+		/* Traffic on another path must not postpone a due probe. */
+		timeout = min_not_zero(timeout, probe);
+		expires = jiffies + usecs_to_jiffies(timeout);
+		if (!timer_reduce(timer, expires))
+			sock_hold(sk);
+		return;
+	}
+	if (timeout)
+		quic_timer_reset(sk, QUIC_TIMER_PATH, timeout);
+	else
+		quic_timer_stop(sk, QUIC_TIMER_PATH);
 }

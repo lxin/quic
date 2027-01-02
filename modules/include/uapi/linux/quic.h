@@ -12,16 +12,19 @@
 #define _UAPI_LINUX_QUIC_H
 
 #include <linux/types.h>
-#ifdef __KERNEL__
 #include <linux/socket.h>
+#ifdef __KERNEL__
+#include <linux/in.h>
 #else
 #include <sys/socket.h> /* for MSG_* flags */
 #endif
 
+#ifndef IPPROTO_QUIC
 enum {
 	IPPROTO_QUIC = 261, /* A UDP-Based Multiplexed Secure Transport */
 #define IPPROTO_QUIC		IPPROTO_QUIC
 };
+#endif
 
 #define SOL_QUIC	288
 
@@ -46,6 +49,7 @@ enum quic_msg_flags {
 	MSG_QUIC_STREAM_UNI		= MSG_CONFIRM,
 	MSG_QUIC_STREAM_DONTWAIT	= MSG_EOR,
 	MSG_QUIC_STREAM_SNDBLOCK	= MSG_ERRQUEUE,
+	MSG_QUIC_STREAM_PATH		= MSG_DONTROUTE,
 
 	/* extended flags for msg_flags */
 	MSG_QUIC_DATAGRAM		= MSG_RST,
@@ -67,7 +71,8 @@ struct quic_handshake_info {
 struct quic_stream_info {
 	__s64	stream_id;
 	__u32	stream_flags;
-	__u32	reserved;
+	/* Select the path for outgoing stream data; zero is the default. */
+	__u32	path_id;
 };
 
 /* Socket Options APIs */
@@ -86,6 +91,7 @@ struct quic_stream_info {
 #define QUIC_SOCKOPT_SESSION_TICKET			12
 #define QUIC_SOCKOPT_CRYPTO_SECRET			13
 #define QUIC_SOCKOPT_TRANSPORT_PARAM_EXT		14
+#define QUIC_SOCKOPT_PATH				15
 
 #define QUIC_VERSION_V1			0x1
 #define QUIC_VERSION_V2			0x6b3343cf
@@ -109,6 +115,9 @@ struct quic_transport_param {
 	__u64	max_stream_data_bidi_local;
 	__u64	max_stream_data_bidi_remote;
 	__u64	max_stream_data_uni;
+	/* RFC 10069: advertise the largest supported QUIC path ID. */
+	__u32	initial_max_path_id;
+	__u8	initial_max_path_id_set;
 };
 
 struct quic_config {
@@ -148,7 +157,8 @@ struct quic_errinfo {
 
 struct quic_connection_id_info {
 	__u8	dest;
-	__u8	reserved[3];
+	__u8	path_id;
+	__u8	reserved[2];
 	__u32	active;
 	__u32	prior_to;
 };
@@ -245,6 +255,31 @@ enum {
 	 * cryptographic handshake are described in Section 4.8 of [QUIC-TLS].
 	 */
 	QUIC_TRANSPORT_ERROR_CRYPTO			= 0x0100,
+};
+
+enum quic_path_operation {
+	QUIC_PATH_OPEN = 1,
+	QUIC_PATH_ABANDON,
+	QUIC_PATH_BACKUP,
+	QUIC_PATH_AVAILABLE,
+};
+
+struct quic_path_info {
+	__u32	path_id;
+	__u8	operation;
+	__u8	reserved[3];
+	struct __kernel_sockaddr_storage local_addr;
+	struct __kernel_sockaddr_storage remote_addr;
+};
+
+struct quic_path_status {
+	__u32	path_id;
+	__u8	used;
+	__u8	validated;
+	__u8	abandoned;
+	__u8	backup;
+	__u8	peer_backup;
+	__u8	reserved[3];
 };
 
 #endif /* _UAPI_LINUX_QUIC_H */

@@ -42,6 +42,7 @@ struct quic_outqueue {
 	u8 data_blocked:1;  /* Blocked by flow control (needs MAX_DATA) */
 	u8 force_delay:1;   /* Delay send due to MSG_MORE / Nagle logic */
 	u8 single:1;        /* Transmit only one packet this round */
+	u8 single_path;
 
 	/* Transport Parameters (from peer) */
 	u8 disable_compatible_version:1; /* rfc9368#section-3 */
@@ -75,8 +76,8 @@ struct quic_outqueue {
 	/* Disable Nagle-like coalescing for STREAM data */
 	u8 stream_data_nodelay:1;
 	u8 close_pending:1; /* CONNECTION_CLOSE frame pending transmission */
-	u8 retire_count;    /* Unacked RETIRE_CONNECTION_ID frames */
-	u8 issue_count;     /* Unacked NEW_CONNECTION_ID frames */
+	u8 retire_count[QUIC_MAX_PATHS]; /* Unacked CID retirements */
+	u8 issue_count[QUIC_MAX_PATHS];  /* Unacked CID issuances */
 
 	/* Close Information */
 	u32 close_frame;   /* Frame type in CONNECTION_CLOSE */
@@ -98,41 +99,51 @@ int quic_outq_transmit_reset_stream(struct sock *sk, struct quic_stream *stream,
 				    struct quic_errinfo *info, bool cork,
 				    gfp_t gfp);
 int quic_outq_transmit_retire_conn_id(struct sock *sk, u64 prior, u8 path,
-				      bool cork, gfp_t gfp);
+				      u8 path_id, bool cork, gfp_t gfp);
 int quic_outq_transmit_new_conn_id(struct sock *sk, u64 prior, u8 path,
-				   bool cork, gfp_t gfp);
+				   u8 path_id, bool cork, gfp_t gfp);
 int quic_outq_stream_append(struct sock *sk, struct quic_msginfo *info,
 			    bool pack);
+int quic_path_probe(struct sock *sk, u8 slot, bool cork, gfp_t gfp);
 int quic_outq_probe_path_alt(struct sock *sk, bool cork, gfp_t gfp);
 int quic_outq_transmit(struct sock *sk, gfp_t gfp);
 
-void quic_outq_transmitted_sack(struct sock *sk, u8 level,
+void quic_outq_transmitted_sack(struct sock *sk, u8 level, u8 path_id,
 				struct quic_ack_range *ranges, int nr,
 				u32 ack_delay, u64 *largest_time, gfp_t gfp);
 void quic_outq_packet_sent_tail(struct sock *sk, struct quic_packet_sent *info);
 void quic_outq_transmitted_tail(struct sock *sk, struct quic_frame *frame);
 
 void quic_outq_retransmit_list(struct sock *sk, struct list_head *head);
-bool quic_outq_retransmit_mark(struct sock *sk, u8 level);
+bool quic_outq_retransmit_mark(struct sock *sk, u8 level, u8 path_id);
 void quic_outq_retransmit_all(struct sock *sk, u8 level);
 void quic_outq_update_loss_timer(struct sock *sk);
 
 struct quic_frame *quic_outq_control_find(struct sock *sk, u16 type, u8 path);
 void quic_outq_space_discard(struct sock *sk, u8 level, gfp_t gfp);
-void quic_outq_reset_ecn(struct sock *sk, bool fail);
+void quic_outq_reset_ecn(struct sock *sk, u8 path_id, bool fail);
 
 void quic_outq_list_purge(struct sock *sk, struct list_head *head,
 			  struct quic_stream *stream);
-void quic_outq_transmit_close(struct sock *sk, u16 frame, u32 errcode);
+void quic_outq_transmit_close(struct sock *sk, u16 frame, u32 errcode,
+			      gfp_t gfp);
 void quic_outq_transmit_probe(struct sock *sk, gfp_t gfp);
 void quic_outq_transmit_app_close(struct sock *sk);
 
 void quic_outq_get_param(struct sock *sk, struct quic_transport_param *p);
 void quic_outq_set_param(struct sock *sk, struct quic_transport_param *p);
-void quic_outq_sync_window(struct sock *sk, u32 window);
+void quic_outq_sync_window(struct sock *sk);
 void quic_outq_init(struct sock *sk);
 void quic_outq_free(struct sock *sk);
 
 int quic_outq_flow_control(struct sock *sk, struct quic_stream *stream,
 			   u32 bytes, bool sndblock, gfp_t gfp);
 u64 quic_outq_wspace(struct sock *sk, struct quic_stream *stream);
+
+u32 quic_outq_window(struct sock *sk);
+
+void quic_outq_send_acks(struct sock *sk, u8 level, gfp_t gfp);
+
+void quic_outq_path_reroute(struct sock *sk, u8 slot);
+
+void quic_outq_mp_purge(struct sock *sk);

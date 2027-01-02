@@ -30,19 +30,22 @@ struct quic_packet {
 	u8 ack_eliciting:1;   /* Packet contains ack-eliciting frames */
 	u8 ack_immediate:1;   /* Send ACK immediately (skip ack_delay timer) */
 	u8 non_probing:1;     /* Packet contains non-probing frames */
-	u8 has_sack:1;        /* Packet contains ACK frames */
 	u8 ipfragok:1;        /* Allow IP fragmentation */
-	u8 path:1;            /* Path identifier used to send this packet */
 	u8 last:1;            /* No more frame can be appended */
+	u8 response:1;        /* Isolated response to a new address */
 	u8 taglen;            /* Tag length for short header packets */
 	u8 level;             /* Encryption level used */
+	u8 path;              /* Path slot used to send this packet */
+	u8 has_sack;          /* Bitmap of acknowledged paths */
 };
 
 struct quic_packet_sent {
 	struct list_head list; /* Link in sent packet list for ACK tracking */
+	struct list_head space_list;
 	u64 sent_time;         /* Timestamp when packet was sent */
 	s64 number;            /* Packet number */
 	u8  level;             /* Packet number space */
+	u8  path_id;           /* RFC 10069 path ID for Application packets */
 	u8  gap:1;             /* Gap in sent list after this packet */
 	u8  ecn:2;             /* ECN bits */
 
@@ -109,14 +112,14 @@ int quic_packet_process(struct sock *sk, struct sk_buff *skb, gfp_t gfp);
 int quic_packet_tail(struct sock *sk, struct quic_frame *frame);
 u16 quic_packet_overhead(struct sock *sk, u8 level, u8 path);
 
-int quic_packet_update(struct sock *sk, u8 level, bool force);
+int quic_packet_update(struct sock *sk, u8 level, u8 path, bool force);
 int quic_packet_config(struct sock *sk, u8 level, u8 path);
 
 int quic_packet_create_and_xmit(struct sock *sk, gfp_t gfp);
 void quic_packet_flush_txq(struct sock *sk);
 void quic_packet_flush_rxq(struct sock *sk);
 
-void quic_packet_mss_update(struct sock *sk, u32 mss);
+void quic_packet_mss_update(struct sock *sk, u32 mss, u8 path_id);
 void quic_packet_flush(struct sock *sk);
 void quic_packet_init(struct sock *sk);
 void quic_packet_free(struct sock *sk);
@@ -125,3 +128,5 @@ int quic_packet_select_version(struct sock *sk, u32 *versions, u8 count);
 u32 *quic_packet_compatible_versions(u32 version);
 
 void quic_packet_rcv_err_pmtu(struct sock *sk);
+
+int quic_packet_route(struct sock *sk);

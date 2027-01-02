@@ -168,14 +168,31 @@ static inline bool quic_is_serv(const struct sock *sk)
 	return !!sk->sk_max_ack_backlog;
 }
 
-static inline struct quic_cong *quic_cong(const struct sock *sk)
+static inline struct quic_cong *quic_cong(const struct sock *sk, u8 path_id)
 {
-	return &quic_sk(sk)->cong;
+	struct quic_sock *qs = quic_sk(sk);
+	struct quic_multipath *mp;
+
+	if (!path_id)
+		return &qs->cong;
+	mp = quic_multipath(&qs->paths);
+	if (!mp || !mp->cong[path_id - 1])
+		return &qs->cong;
+	return mp->cong[path_id - 1];
 }
 
-static inline struct quic_pnspace *quic_pnspace(const struct sock *sk, u8 level)
+static inline struct quic_pnspace *quic_pnspace(const struct sock *sk, u8 level,
+						u8 path_id)
 {
-	return quic_sk(sk)->space[level % QUIC_CRYPTO_EARLY];
+	struct quic_sock *qs = quic_sk(sk);
+	struct quic_multipath *mp;
+
+	/* 0-RTT and 1-RTT share the application packet number space. */
+	level %= QUIC_CRYPTO_EARLY;
+	if (!path_id || level != QUIC_CRYPTO_APP)
+		return qs->space[level];
+	mp = quic_multipath(&qs->paths);
+	return mp ? mp->space[path_id - 1] : NULL;
 }
 
 static inline struct quic_crypto *quic_crypto(const struct sock *sk, u8 level)
@@ -186,6 +203,20 @@ static inline struct quic_crypto *quic_crypto(const struct sock *sk, u8 level)
 static inline struct quic_outqueue *quic_outq(const struct sock *sk)
 {
 	return &quic_sk(sk)->outq;
+}
+
+static inline u64 quic_path_inflight(const struct sock *sk,
+				     const struct quic_pnspace *space)
+{
+	if (!quic_paths(sk)->multipath_enabled)
+		return quic_outq(sk)->inflight;
+	if (space->path_id)
+		return space->inflight;
+
+	/* Path 0 shares one congestion window across all PN spaces. */
+	return (u64)quic_pnspace(sk, QUIC_CRYPTO_INITIAL, 0)->inflight +
+	       quic_pnspace(sk, QUIC_CRYPTO_HANDSHAKE, 0)->inflight +
+	       quic_pnspace(sk, QUIC_CRYPTO_APP, 0)->inflight;
 }
 
 static inline struct quic_inqueue *quic_inq(const struct sock *sk)
@@ -251,6 +282,8 @@ static inline void quic_set_state(struct sock *sk, int state)
 	sk->sk_state_change(sk);
 }
 
+#include "multipath.h"
+
 struct sock *quic_listen_sock_lookup(struct sk_buff *skb, union quic_addr *sa,
 				     union quic_addr *da, struct sock *usk,
 				     struct quic_data *alpns);
@@ -270,3 +303,7 @@ int quic_request_sock_backlog_tail(struct sock *sk,
 void quic_request_sock_enqueue(struct sock *sk, struct quic_request_sock *req);
 struct quic_request_sock *quic_request_sock_lookup(struct sock *sk);
 bool quic_sk_rmem_schedule(struct sock *sk, int size);
+
+struct sock *quic_sock_lookup_pmtu(struct sk_buff *skb, union quic_addr *sa,
+				   union quic_addr *da, struct sock *usk,
+				   u8 *path);

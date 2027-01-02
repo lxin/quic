@@ -23,6 +23,7 @@
 
 #define QUIC_CONN_ID_MAX_LEN	20
 #define QUIC_CONN_ID_DEF_LEN	8
+#define QUIC_MAX_PATHS		8
 
 #define QUIC_PN_MAX_LEN		4 /* For encoded packet number */
 #define QUIC_PN_BITS		62
@@ -59,7 +60,10 @@ struct quic_skb_cb {
 		u64 time; /* Arrival timestamp in UDP tunnel on RX */
 	};
 	s64 number;  /* Parsed packet number, or the largest previously seen */
-	u32 seqno;   /* Dest connection ID number on RX */
+	union {
+		u32 seqno;     /* Dest connection ID number on RX */
+		u8 response:1; /* PATH_RESPONSE route in skb headroom on TX */
+	};
 	u16 length;  /* Payload length + packet number length */
 
 	u16 number_offset; /* Offset of packet number field */
@@ -69,12 +73,12 @@ struct quic_skb_cb {
 	u16 errcode;     /* Error code on packet processing failure */
 	u16 errframe;    /* Frame type causing packet processing failure */
 
+	u8 path;         /* QUIC path slot, or migration alternate slot */
 	u8 key_update:1; /* Key update triggered by this packet */
 	u8 key_phase:1;  /* Key phase used (0 or 1) */
 	u8 backlog:1;    /* Queued for process-context (sleepable) handling */
 	u8 counted:1;    /* Counted in the anti-amplification credit */
 	u8 resume:1;     /* Crypto already processed (encrypted or decrypted) */
-	u8 path:1;       /* Packet arrived from a new or migrating path */
 	u8 sync:1;       /* Force synchronous crypto (process context only) */
 	u8 ecn:2;        /* ECN marking used on TX */
 };
@@ -222,3 +226,5 @@ int quic_data_append(struct quic_data *to, u8 *data, u32 len, gfp_t gfp);
 int quic_data_dup(struct quic_data *to, u8 *data, u32 len, gfp_t gfp);
 bool quic_data_match(struct quic_data *d1, struct quic_data *d2);
 bool quic_data_has(struct quic_data *d1, struct quic_data *d2);
+
+struct quic_shash_head *quic_pmtu_head(u32 hash);

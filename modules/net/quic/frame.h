@@ -43,7 +43,17 @@ enum {
 	QUIC_FRAME_HANDSHAKE_DONE = 0x1e,
 	QUIC_FRAME_DATAGRAM = 0x30, /* RFC 9221 */
 	QUIC_FRAME_DATAGRAM_LEN = 0x31,
-	QUIC_FRAME_MAX = QUIC_FRAME_DATAGRAM_LEN,
+	QUIC_FRAME_PATH_ACK = 0x3e,
+	QUIC_FRAME_PATH_ACK_ECN = 0x3f,
+	QUIC_FRAME_PATH_ABANDON = 0x3e75,
+	QUIC_FRAME_PATH_STATUS_BACKUP = 0x3e76,
+	QUIC_FRAME_PATH_STATUS_AVAILABLE = 0x3e77,
+	QUIC_FRAME_PATH_NEW_CONNECTION_ID = 0x3e78,
+	QUIC_FRAME_PATH_RETIRE_CONNECTION_ID = 0x3e79,
+	QUIC_FRAME_MAX_PATH_ID = 0x3e7a,
+	QUIC_FRAME_PATHS_BLOCKED = 0x3e7b,
+	QUIC_FRAME_PATH_CIDS_BLOCKED = 0x3e7c,
+	QUIC_FRAME_MAX = QUIC_FRAME_PATH_CIDS_BLOCKED,
 };
 
 enum {
@@ -67,6 +77,7 @@ enum {
 	QUIC_TRANSPORT_PARAM_VERSION_INFORMATION = 0x0011,
 	QUIC_TRANSPORT_PARAM_MAX = QUIC_TRANSPORT_PARAM_VERSION_INFORMATION,
 	QUIC_TRANSPORT_PARAM_MAX_DATAGRAM_FRAME_SIZE = 0x0020,
+	QUIC_TRANSPORT_PARAM_INITIAL_MAX_PATH_ID = 0x003e,
 	QUIC_TRANSPORT_PARAM_GREASE_QUIC_BIT = 0x2ab2,
 	QUIC_TRANSPORT_PARAM_DISABLE_1RTT_ENCRYPTION = 0xbaad,
 };
@@ -77,12 +88,18 @@ struct quic_msginfo {
 	struct iov_iter *msg;       /* Iterator over message data to send */
 	u32 flags; /* Flags controlling stream frame creation */
 	u8 level;  /* Encryption level for this frame */
+	u8 path_id; /* RFC 10069 path selected by the application */
 };
 
 /* Arguments passed to create a PING frame */
 struct quic_probeinfo {
 	u16 size; /* Size of the PING packet */
 	u8 level; /* Encryption level for this frame */
+};
+
+struct quic_pathinfo {
+	u64 value; /* ACK level, CID value, path limit, sequence or error */
+	u8 path_id;
 };
 
 /* Operations for creating, processing, and acknowledging QUIC frames */
@@ -128,6 +145,7 @@ struct quic_frame {
 	u16 len;     /* Total frame length including appended fragments */
 	u16 type;    /* Frame type identifier */
 	u8  level;   /* Encryption level (may be EARLY) or PN space */
+	u8  path;    /* Path slot used to send this frame */
 
 	u8  ack_eliciting:1; /* Frame requires acknowledgment */
 	u8  transmitted:1;   /* Frame is in the transmitted queue */
@@ -135,9 +153,24 @@ struct quic_frame {
 	u8  nodelay:1;       /* Frame bypasses Nagle's algorithm for sending */
 	u8  dgram:1;         /* Frame represents a datagram message */
 	u8  event:1;         /* Frame represents an event (RX only) */
-	u8  path:1;          /* Path index used to send this frame */
 	u8  last:1;          /* No frame can be appended after this one */
 };
+
+/* Locally encoded PATH_ACK and path CID frames name the path after the type. */
+static inline int quic_frame_path_id(const struct quic_frame *frame)
+{
+	u32 len = frame->dlen;
+	u8 *p = frame->data;
+	u64 type, id;
+
+	if (frame->type == QUIC_FRAME_NEW_CONNECTION_ID ||
+	    frame->type == QUIC_FRAME_RETIRE_CONNECTION_ID)
+		return 0;
+	if (!quic_get_var(&p, &len, &type) || !quic_get_var(&p, &len, &id) ||
+	    id >= QUIC_MAX_PATHS)
+		return -EINVAL;
+	return (int)id;
+}
 
 static inline bool quic_frame_dgram(u16 type)
 {
@@ -149,9 +182,14 @@ static inline bool quic_frame_stream(u16 type)
 	return type >= QUIC_FRAME_STREAM && type < QUIC_FRAME_MAX_DATA;
 }
 
-static inline bool quic_frame_sack(u16 type)
+static inline bool quic_frame_path_ack(u64 type)
 {
-	return type == QUIC_FRAME_ACK || type == QUIC_FRAME_ACK_ECN;
+	return type == QUIC_FRAME_PATH_ACK || type == QUIC_FRAME_PATH_ACK_ECN;
+}
+
+static inline bool quic_frame_ack_ecn(u16 type)
+{
+	return type == QUIC_FRAME_ACK_ECN || type == QUIC_FRAME_PATH_ACK_ECN;
 }
 
 static inline bool quic_frame_ping(u16 type)
@@ -180,6 +218,13 @@ static inline bool quic_frame_recv_ctrl(u16 type)
 {
 	return type == QUIC_FRAME_STOP_SENDING ||
 	       type == QUIC_FRAME_MAX_STREAM_DATA;
+}
+
+static inline bool quic_frame_path(u16 type)
+{
+	return quic_frame_path_ack(type) ||
+	       (type >= QUIC_FRAME_PATH_ABANDON &&
+		type <= QUIC_FRAME_PATH_CIDS_BLOCKED);
 }
 
 /* Return total memory used for socket accounting by a QUIC frame, including

@@ -34,7 +34,7 @@ static void quic_pnspace_test1(struct kunit *test)
 	s64 pn;
 	int i;
 
-	KUNIT_ASSERT_EQ(test, 0, quic_pnspace_init(space));
+	KUNIT_ASSERT_EQ(test, 0, quic_pnspace_init(space, GFP_KERNEL));
 	space->time = jiffies_to_usecs(jiffies);
 	quic_pnspace_set_base_pn(space, 1);
 	space->max_time_limit = 30000;
@@ -177,7 +177,7 @@ static void quic_pnspace_test2(struct kunit *test)
 	gfp_t gfp = GFP_ATOMIC;
 	s64 pn;
 
-	KUNIT_ASSERT_EQ(test, 0, quic_pnspace_init(space));
+	KUNIT_ASSERT_EQ(test, 0, quic_pnspace_init(space, GFP_KERNEL));
 	space->time = jiffies_to_usecs(jiffies);
 	quic_pnspace_set_base_pn(space, 1);
 	space->max_time_limit = 30000;
@@ -363,7 +363,7 @@ static void quic_encrypt_done(struct sk_buff *skb)
 	cb->number_offset = 17;
 	cb->crypto_done = quic_encrypt_done;
 	cb->resume = 1;
-	quic_crypto_encrypt(&crypto, skb, GFP_KERNEL);
+	quic_crypto_encrypt(&crypto, skb, 0, GFP_KERNEL);
 }
 
 static void quic_decrypt_done(struct sk_buff *skb)
@@ -377,7 +377,7 @@ static void quic_decrypt_done(struct sk_buff *skb)
 	cb->number_offset = 17;
 	cb->crypto_done = quic_decrypt_done;
 	cb->resume = 1;
-	quic_crypto_decrypt(&crypto, skb, GFP_KERNEL);
+	quic_crypto_decrypt(&crypto, skb, 0, GFP_KERNEL);
 }
 
 static void quic_crypto_test1(struct kunit *test)
@@ -489,7 +489,7 @@ static void quic_crypto_test2(struct kunit *test)
 	cb->number_offset = 17;
 	cb->crypto_done = quic_encrypt_done;
 	cb->resume = 0;
-	err = quic_crypto_encrypt(&crypto, skb, GFP_KERNEL);
+	err = quic_crypto_encrypt(&crypto, skb, 0, GFP_KERNEL);
 	if (err) {
 		if (err != -EINPROGRESS)
 			goto out;
@@ -513,7 +513,7 @@ static void quic_crypto_test2(struct kunit *test)
 	cb->crypto_done = quic_decrypt_done;
 	cb->resume = 0;
 	cb->length = (u16)(skb->len - cb->number_offset);
-	err = quic_crypto_decrypt(&crypto, skb, GFP_KERNEL);
+	err = quic_crypto_decrypt(&crypto, skb, 0, GFP_KERNEL);
 	if (err) {
 		if (err != -EINPROGRESS)
 			goto out;

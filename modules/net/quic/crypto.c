@@ -489,7 +489,8 @@ static void quic_crypto_done(void *data, int err)
 
 /* AEAD Usage. */
 static int quic_crypto_payload_protect(struct quic_crypto *crypto,
-				       struct sk_buff *skb, bool enc, gfp_t gfp)
+				       struct sk_buff *skb, bool enc,
+				       u8 path_id, gfp_t gfp)
 {
 	u8 *base_iv, *iv, i, nonce[QUIC_IV_LEN], ccm, phase;
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
@@ -498,6 +499,7 @@ static int quic_crypto_payload_protect(struct quic_crypto *crypto,
 	struct crypto_aead *tfm;
 	struct sk_buff *trailer;
 	struct scatterlist *sg;
+	__be32 path;
 	void *ctx;
 	__be64 n;
 	int err;
@@ -550,7 +552,10 @@ static int quic_crypto_payload_protect(struct quic_crypto *crypto,
 	 * forms the AEAD nonce.
 	 */
 	memcpy(nonce, base_iv, QUIC_IV_LEN);
+	path = cpu_to_be32(path_id);
 	n = cpu_to_be64(cb->number);
+	for (i = 0; i < sizeof(path); i++)
+		nonce[i] ^= ((u8 *)&path)[i];
 	for (i = 0; i < sizeof(n); i++)
 		nonce[QUIC_IV_LEN - sizeof(n) + i] ^= ((u8 *)&n)[i];
 
@@ -597,7 +602,7 @@ out:
  * Return: 0 on success, -EINPROGRESS for async operation, or negative error.
  */
 int quic_crypto_encrypt(struct quic_crypto *crypto, struct sk_buff *skb,
-			gfp_t gfp)
+			u8 path_id, gfp_t gfp)
 {
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
 	int err;
@@ -616,7 +621,7 @@ int quic_crypto_encrypt(struct quic_crypto *crypto, struct sk_buff *skb,
 	if (crypto->tx_count[cb->key_phase] >= crypto->cipher->txlimit)
 		return -EKEYEXPIRED;
 	crypto->tx_count[cb->key_phase]++;
-	err = quic_crypto_payload_protect(crypto, skb, true, gfp);
+	err = quic_crypto_payload_protect(crypto, skb, true, path_id, gfp);
 	if (err)
 		return err;
 out:
@@ -641,7 +646,7 @@ EXPORT_SYMBOL_GPL(quic_crypto_encrypt);
  * Return: 0 on success, -EINPROGRESS for async operation, or negative error.
  */
 int quic_crypto_decrypt(struct quic_crypto *crypto, struct sk_buff *skb,
-			gfp_t gfp)
+			u8 path_id, gfp_t gfp)
 {
 	struct quic_skb_cb *cb = QUIC_SKB_CB(skb);
 	int err = 0;
@@ -703,7 +708,7 @@ int quic_crypto_decrypt(struct quic_crypto *crypto, struct sk_buff *skb,
 		cb->key_update = 1; /* Mark packet as triggering key update. */
 	}
 
-	err = quic_crypto_payload_protect(crypto, skb, false, gfp);
+	err = quic_crypto_payload_protect(crypto, skb, false, path_id, gfp);
 	if (err) {
 		if (err == -EINPROGRESS)
 			return err;
